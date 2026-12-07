@@ -1,3 +1,6 @@
+> Historical contract: v1 endpoints are removed. Use [API v2](daemon-v2.md).
+> The adjacent desired.schema.json describes only this retired typed protocol.
+
 # Daemon API v1
 
 Implemented by `daemon/src/ianitores_daemon/`. Private HTTPS on port 9443;

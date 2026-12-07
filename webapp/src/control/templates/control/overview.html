@@ -7,8 +7,9 @@
 <a class="button" href="{% url 'instances' %}">Manage instances</a>
 </div>
 <section class="panel">
-<h2>Delivery is deferred</h2>
-<p class="muted">The webapp generates complete instance bundles and stores them in the database. Daemon communication is not enabled. Runtime states and applied revisions remain unknown.</p>
+<h2>Daemon synchronization{% if not delivery_enabled %} disabled{% endif %}</h2>
+<p class="muted">{{ controller.error|default:"Database-owned bundles are delivered over the private control channel when synchronization is enabled." }}</p>
+<p class="muted">Last contact: {{ controller.last_contact|default_if_none:"Not observed" }}</p>
 </section>
 <section class="panel">
 <h2>Instance trust material</h2>

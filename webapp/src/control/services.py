@@ -37,6 +37,8 @@ def check_reservations(instance):
             raise ValidationError("Port, interface or VPN subnet is already reserved.")
         if any(ipaddress.IPv4Network(n).overlaps(net) for n in config["allowed_destinations"]) or any(ipaddress.IPv4Network(n).overlaps(subnet) for n in other.configuration["allowed_destinations"]):
             raise ValidationError("An approved destination overlaps another VPN instance.")
+    if instance._state.adding and Instance.objects.count() >= 256:
+        raise ValidationError("At most 256 instance identities including tombstones are supported.")
     if Instance.objects.filter(name=instance.name).exclude(pk=instance.pk).exists():
         raise ValidationError("An instance with this name already exists.")
 

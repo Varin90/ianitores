@@ -5,8 +5,8 @@ ENV DEBIAN_FRONTEND=noninteractive PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 python3-aiohttp python3-cryptography openvpn iproute2 iptables ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /var/lib/ianitores /run/ianitores \
-    && chmod 700 /var/lib/ianitores /run/ianitores
+    && mkdir -p /run/ianitores \
+    && chmod 700 /run/ianitores
 COPY src/ /usr/local/lib/ianitores/
 COPY docker/ianitores-daemon /usr/local/bin/ianitores-daemon
 RUN chmod 755 /usr/local/bin/ianitores-daemon

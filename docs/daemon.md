@@ -1,194 +1,130 @@
 # Python daemon service
 
-The daemon image is implemented on Ubuntu 26.04. It runs one Python asyncio
-service and multiple foreground OpenVPN children, with no database or Docker
-socket access. The [Apache/Django webapp](webapp.md) now generates database-backed
-bundles, with daemon delivery/testing deferred. See the [API contract](api/daemon-v1.md)
-for accepted configuration, certificate requirements and status semantics.
-
-## Future implementation targets: database-owned instance bundles
-
-User-selected direction, partially implemented on the webapp side. The webapp
-generates encrypted, database-backed instance bundles; its delivery and the daemon
-receiver/temporary-storage migration remain deferred. The sections below document the
-current daemon, which still renders configurations and keeps persistent snapshots.
-The following work replaces those responsibilities; the existing v1 API remains
-unchanged until an explicit implementation task updates it.
-
-- The webapp generates each instance's complete OpenVPN configuration and required
-  files. It stores all persistent application data in SQLite or MySQL: settings,
-  generated bundles, PKI material, revisions, desired states, delivery records,
-  deletion tombstones and recorded observations. Private material must be encrypted
-  in the database; the daemon receives no CA signing key.
-- The webapp pushes a complete versioned bundle over the private mTLS API. Define
-  a manifest with instance identity, revision, desired state, approved filenames,
-  file sizes/hashes and network policy. The daemon must validate supported
-  directives, safe file references, policy consistency and PKI before applying it.
-  Generation in the webapp must not introduce arbitrary file writes, raw scripts,
-  plugins or unchecked executable directives at this privileged boundary.
-- The daemon keeps accepted bundles, revision checks and process state in memory,
-  with working configuration, keys and sockets only in restricted temporary
-  storage. Remove persistent desired.json snapshots and the daemon_data volume
-  after migration; retain supervision, expiry enforcement and firewall/NAT.
-- Introduce a daemon boot/session identity. The controller detects a new session,
-  resends authoritative desired instances from the database, and tracks accepted
-  versus applied revisions within that session. An acceptance response must not
-  imply daemon durability across restarts. Keep durable retries, restart intent,
-  tombstones and revocation history in the database. Establish a resynchronization
-  boundary so delayed requests from an earlier session cannot recreate deleted
-  instances or restore stale revocations.
-- A daemon/container restart starts with no instances and waits for controller
-  delivery. Already-running VPNs may continue through a controller/database outage
-  while runtime trust remains valid; a restarted daemon cannot recover VPN service
-  until the controller/database is available. Define database restore handling so
-  a stale backup cannot silently reinstate revoked access.
-- Keep database credentials, encryption-key bootstrap and control-TLS provisioning
-  as explicitly documented deployment prerequisites. The daemon remains a
-  non-client of the database; it never retrieves authoritative state directly.
-
-Acceptance targets: recreate a daemon with empty temporary storage from the
-database alone; deliver two webapp-generated bundles; reject traversal/unsupported
-directives and manifest/policy mismatches; retry without duplicate processes;
-reject stale-session updates; preserve deletion/revocation during resynchronization;
-prove controller-outage behavior; and verify no instance secrets or snapshots
-remain on daemon persistent storage. Update the API contract, Compose mounts,
-health/status semantics, deployment docs and tests together during implementation.
+Implemented on Ubuntu 26.04: one Python asyncio/aiohttp service supervises
+foreground OpenVPN children. The Apache/Django webapp generates complete bundles
+and stores persistent application state in SQLite or MySQL. The daemon accepts
+atomic snapshots over private mutual TLS, validates them, and keeps instance
+state only in memory and restricted temporary storage. See the
+[API v2 contract](api/daemon-v2.md) and [webapp guide](webapp.md).
 
 ## Build and start
 
 From the repository root in PowerShell:
 
 ```powershell
-docker compose -f dockers/compose.yaml build openvpn
+docker compose -f dockers/compose.yaml build
 ```
 
-Supply these control secrets in the ignored `agents_files/runtime/secrets/`
-directory before starting the service:
+Provision these deployment files under ignored `agents_files/runtime/secrets/`:
 
 | File | Requirement |
 | --- | --- |
-| `control-ca.crt` | Dedicated control CA certificate, trusted for TLS client authentication |
-| `daemon-server.crt` | Current server-auth certificate, DNS SAN `openvpn`, signed by control CA |
-| `daemon-server.key` | Corresponding unencrypted PEM key |
-| `webapp-client.crt`, `webapp-client.key` | Client-auth certificate/key with DNS SAN `ianitores-webapp`; used by the controller, not mounted into daemon |
+| control-ca.crt | Dedicated control CA certificate |
+| daemon-server.crt / daemon-server.key | Current server-auth certificate/key, DNS SAN openvpn |
+| webapp-client.crt / webapp-client.key | Current client-auth certificate/key, DNS SAN ianitores-webapp; mounted only into webapp |
 
-Issue these through the operator's PKI; no default certificates or credentials
-are shipped. Keep the CA signing key outside running containers. This component
-does not implement PKI issuance or the future webapp bootstrap. Tests generate
-disposable authorities inside isolated test containers/temporary directories.
+Use the operator's PKI; keep its CA signing key outside running containers.
+No default certificates/credentials are shipped. Ensure the webapp UID 10001 can
+read its assigned client key. Browser TLS and the DB encryption key are separate;
+[webapp setup](webapp.md) describes their provisioning and administrator bootstrap.
 
 ```powershell
-docker compose -f dockers/compose.yaml up -d --no-deps openvpn
-docker compose -f dockers/compose.yaml ps openvpn
+# Start both after provisioning and bootstrap.
+docker compose -f dockers/compose.yaml up -d webapp openvpn
+docker compose -f dockers/compose.yaml ps
 docker compose -f dockers/compose.yaml logs openvpn
-docker compose -f dockers/compose.yaml stop openvpn
 ```
 
-Starting only `openvpn` does not require the webapp or its secrets.
-No VPN starts until an authenticated controller sends a running desired document.
-The API is private to the Compose control network; UDP 1194–1203 is published.
-A controller on that network calls `https://openvpn:9443`, verifying the control
-CA and presenting its client certificate. No host API mapping is needed.
+Starting openvpn alone requires only its own secrets; it waits empty for delivery.
+The API is private to the Compose control network at https://openvpn:9443.
+UDP 1194-1203 is published for VPN clients; no host API port is published.
 
-The image installs Python, aiohttp, cryptography, OpenVPN, iproute2 and iptables
-from Ubuntu's package repositories; it does not install pip or a second Python
-dependency tree. `pyproject.toml` provides package metadata for other development
-environments. OS packages track Ubuntu security updates at build time rather than
-being frozen in a separate Python lockfile. Release digest/package snapshots remain
-future work. The verified build used Python 3.14.4, aiohttp 3.13.3,
-cryptography 46.0.5 and OpenVPN 2.7.0. No host packages were installed.
-
-## Configuration and operation
+## Configuration and lifecycle
 
 | Variable | Default/requirement |
 | --- | --- |
-| `IANITORES_LISTEN` | `:9443`; IPv4 host and port |
-| `IANITORES_STATE_DIR` | `/var/lib/ianitores`; persistent, root-only |
-| `IANITORES_RUNTIME_DIR` | `/run/ianitores`; private writable tmpfs |
-| `IANITORES_TLS_CERT_FILE` | Required server certificate path |
-| `IANITORES_TLS_KEY_FILE` | Required server key path |
-| `IANITORES_CONTROL_CA_FILE` | Required control CA path |
-| `IANITORES_CONTROL_CLIENT_ID` | `ianitores-webapp`; required client DNS SAN |
-| `IANITORES_ALLOWED_UDP_PORTS` | `1194-1203`; inclusive single range |
+| IANITORES_LISTEN | :9443, IPv4 host and port |
+| IANITORES_RUNTIME_DIR | /run/ianitores, private writable tmpfs; supplied configurations use this path |
+| IANITORES_TLS_CERT_FILE / IANITORES_TLS_KEY_FILE | Required daemon server pair |
+| IANITORES_CONTROL_CA_FILE | Required control CA |
+| IANITORES_CONTROL_CLIENT_ID | ianitores-webapp, exact required client DNS SAN |
+| IANITORES_ALLOWED_UDP_PORTS | 1194-1203, inclusive range |
 
-Run as root inside the container with all capabilities dropped except NET_ADMIN,
-TUN access, IPv4 forwarding, a read-only root filesystem and no-new-privileges.
-OpenVPN children currently retain the same root identity and restricted capability
-set; privilege dropping is deferred. Do not mount the Docker socket, host network,
-or host filesystem. Docker init forwards signals and reaps orphan processes.
+There is no persistent state directory setting or daemon data volume. A runtime
+lock prevents two supervisors sharing working files. Startup removes stale
+instance working files and generates a new boot UUID. A bounded full snapshot
+must pass filename/hash, exact directive grammar, policy, reservations and PKI
+validation before atomic acceptance. v1 endpoints are removed. A 202 ACK means
+accepted during this boot, not applied or persisted. The controller tracks both
+accepted/applied revisions against the boot ID and retries database-owned work.
+See the [session and restore rules](api/daemon-v2.md#restart-and-backup-recovery).
 
-Desired state is saved in `desired.json` with file mode 0600, atomic rename, file
-and directory fsync. A filesystem lock prevents two supervisors sharing the same
-state directory. Disk-write ambiguity terminates supervision so a restart reloads
-the durable snapshot. Corrupt structure/reservations prevent startup; expired
-instance trust leaves that instance failed and allows authenticated renewal.
-Protect volume backups: accepted snapshots and instance files contain private keys.
-Do not manually edit snapshots or delete tombstones.
+Reconciliation runs every half second between bounded operations. It starts
+only desired-running instances, waits up to 20 seconds for initialization, and
+retries crashes with 2-60s exponential backoff. Unchanged snapshots/revisions do
+not restart children; changed configuration, PKI or restart ID restarts only the
+affected instance. CRL replacement therefore disconnects its existing clients.
+Stop stays stopped. Retire removes runtime files and retains an in-memory
+tombstone; the database retains the durable tombstone and includes it on resync.
+No automatic rollback, targeted session disconnection or tombstone GC exists.
 
-Reconciliation runs every half second between bounded operations. It starts only
-desired-running instances, waits up to 20 seconds for OpenVPN initialization,
-and retries failures with exponential backoff from 2 to 60 seconds. A new accepted
-configuration or restart request restarts the affected process. A no-change
-revision does not restart it. All existing clients of an instance disconnect on
-a configuration/CRL replacement, ensuring revoked sessions cannot remain active.
-There is no automatic rollback: a failing replacement stays failed and retries.
-An identical retry never resets backoff or spawns a second child.
+Trust is checked every reconciliation. Expired/invalid CA, server certificate or
+CRL stops the affected instance. Structurally signed expired bundles may be
+accepted without starting them, allowing security updates for other instances.
+A controller/database outage leaves already-running VPNs operating while trust
+remains current. After a daemon restart no VPN can recover until DB redelivery.
+Control certificates load at startup; rotate them with an intentional restart.
+Automatic server-certificate/CRL renewal and control-CRL reload remain future work.
 
-Trust material is checked each reconciliation; expired/missing/invalid CA, server
-certificate or CRL stops the instance. Losing the controller leaves valid local
-VPNs running. The daemon receives no VPN CA private key. Control certificates
-are loaded at service startup; rotate them with an intentional container restart.
-Control-CA CRL distribution/hot reload is not implemented.
+## Privileged boundary
 
-Only typed UDP/IPv4 TUN options are rendered. DCO, scripts/plugins, compression,
-raw configuration, full tunnel, IPv6 service, per-user rules and TLS-crypt key
-management are not implemented. Per-instance root-only management sockets exist;
-session enumeration/targeted management commands remain future work.
+The daemon receives no VPN CA signing key, database credentials or Docker socket.
+Only five approved bundle files are written, mode 0600, under root-only runtime
+directories. OpenVPN executes the supplied server.conf with the bundle directory
+as cwd; validation admits only the exact restricted grammar. No archives, scripts,
+plugins, arbitrary paths/config imports, shell commands, compression, DCO or
+full-tunnel/IPv6 service are supported. Management stays on private Unix sockets.
 
-Firewall rules are installed before OpenVPN starts. They drop tunnel-to-container
-input, default-deny forwarded tunnel traffic, allow only the configured destination
-CIDRs with VPN-subnet source addresses, permit established return traffic, and NAT
-approved destinations. IPv6 input/forwarding from/to tunnel interfaces is denied.
-Container-connected networks and other instance subnets cannot be approved.
-Rules are removed after the process stops; other instances' rules are preserved.
-Host/LAN overlaps outside the container still need operator validation.
+Run root inside the container with only NET_ADMIN, TUN access, IPv4 forwarding,
+read-only root and no-new-privileges. OpenVPN children currently retain root and
+that capability; privilege dropping is future work. Docker init forwards signals
+and reaps children. Shutdown stops/reaps children, removes firewall rules and
+deletes instance working files. Raw OpenVPN output is drained with bounded memory
+and discarded; service logs contain only generic events, sequences and IDs.
 
-The healthcheck calls a root-only Unix HTTP socket; it checks the reconciliation
-task and progress, without disabling TLS or requiring every VPN to be healthy.
-Fatal supervision exits nonzero for Docker restart policy. SIGTERM stops/reaps
-children, then cleans firewall rules. Logs contain IDs, revisions and generic
-events; raw OpenVPN output is drained with bounded memory and discarded to avoid
-leaking peer identities/private material. Detailed OpenVPN log retrieval is deferred.
+Firewall setup precedes process launch: deny tunnel-to-container input, default
+deny forwarding, permit approved destination CIDRs with valid VPN source subnet,
+NAT approved traffic and allow established returns. Deny IPv6 tunnel traffic.
+Container-connected networks and other VPN subnets cannot be approved. Rules are
+removed after stop without changing other instances. Host/LAN overlaps outside
+the container require operator validation. The root-only Unix health socket
+checks supervisor progress independently of instance/controller health.
 
 ## Verification
 
-Build the image first, then run ordinary tests without networking capabilities:
+Build the development images, then use the existing host Python and Docker:
 
 ```powershell
 $daemonTests = (Resolve-Path daemon/tests).Path
 docker run --rm --entrypoint python3 --mount "type=bind,source=$daemonTests,target=/tests,readonly" ianitores-daemon:development -m unittest discover -s /tests -v
-```
 
-Run real OpenVPN recovery/revocation tests with the deployment's restrictions:
+docker run --rm --read-only --cap-drop ALL --cap-add NET_ADMIN --security-opt no-new-privileges:true --device /dev/net/tun --sysctl net.ipv4.ip_forward=1 --tmpfs /tmp:mode=1777 --tmpfs /run/ianitores:mode=0700 --entrypoint python3 -e IANITORES_TEST_OPENVPN=1 --mount "type=bind,source=$daemonTests,target=/tests,readonly" ianitores-daemon:development -m unittest discover -s /tests -v
 
-```powershell
-docker run --rm --read-only --cap-drop ALL --cap-add NET_ADMIN --security-opt no-new-privileges:true --device /dev/net/tun --sysctl net.ipv4.ip_forward=1 --tmpfs /tmp:mode=1777 --tmpfs /run/ianitores:mode=0700 --entrypoint python3 -e IANITORES_TEST_OPENVPN=1 --mount "type=bind,source=$daemonTests,target=/tests,readonly" ianitores-daemon:development -m unittest discover -s /tests -p test_openvpn.py -v
-```
-
-Cross-container traffic and service acceptance, using existing host Python/Docker:
-
-```powershell
 python daemon/tests/container_smoke.py
+python dockers/tests/pipeline_smoke.py
 ```
 
-The script creates temporary control/egress networks, a named volume, daemon, client and destination
-containers. It publishes no ports and removes its resources in `finally`. It checks
-real mTLS delivery, OpenVPN initialization, allowed HTTP traffic through the tunnel,
-denied destination traffic, API/Docker-network isolation, local health and graceful
-shutdown. This is verified on Docker Desktop's Linux Engine, not a separate Linux
-production host or a release security audit. Full webapp/database integration and
-multi-instance release acceptance remain outstanding.
+The component suite covers malformed bundles/directives/paths/hashes, atomic
+rejection, stale sessions/revisions, retries, reservations, tombstones, PKI
+regression/expiry, real mutual TLS, crash recovery, handshake/revocation,
+redelivery and two-instance independent stop/cleanup. The daemon smoke test
+checks actual allowed/denied traffic and control/Docker-network isolation.
 
-Implementation references: [aiohttp server API](https://docs.aiohttp.org/en/stable/web_reference.html),
-[cryptography X.509 API](https://cryptography.io/en/latest/x509/reference/),
-and [OpenVPN manual](https://build.openvpn.net/man/openvpn-2.6/openvpn.8.html).
+The pipeline test uses real Apache HTTPS forms, the webapp's controller and
+mutual TLS, two OpenVPN instances, generated client profiles and an HTTP target.
+It checks application observations, retry stability, controller outage, empty
+boot/database resync, revocation after resync, stop/retire persistence and no
+persistent daemon instance mounts. Tests generate disposable secrets in isolated
+volumes, publish no ports, and remove their resources in finally. Tested on
+Docker Desktop's Linux Engine; standalone Linux-host, restore, long-load and
+release security acceptance remain outstanding.

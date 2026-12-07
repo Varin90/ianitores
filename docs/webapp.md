@@ -5,24 +5,24 @@ server-rendered forms and local SVG icons. No JavaScript, frontend build system,
 separate application server or worker container is required. The interface follows
 the approved dark design and ghostlike Roman doorway logo.
 
-This implementation intentionally performs no daemon calls. It generates and
-stores instance files for inspection; desired changes remain pending, actual
-process state stays unknown, and applied revisions are unset. The daemon's future
-bundle receiver/stateless migration is still outstanding. Its existing v1 typed
-API does not accept these draft file bundles. No real VPN/daemon interoperability
-tests were run for this webapp work.
+The supervised controller delivers database-owned bundles over private mutual TLS
+to the stateless daemon. The UI records accepted/applied revisions and observed
+states for the current daemon boot. See [API v2](api/daemon-v2.md) for snapshot,
+resynchronization and backup recovery rules. The complete pipeline is exercised
+with actual Apache forms, generated client profiles and OpenVPN traffic.
 
 ## First local setup
 
 From the repository root in PowerShell, with the existing Docker Engine:
 
 ```powershell
-docker compose -f dockers/compose.yaml build webapp
+docker compose -f dockers/compose.yaml build
 $webSecrets = Join-Path (Get-Location) 'agents_files/runtime/secrets'
 New-Item -ItemType Directory -Force $webSecrets | Out-Null
 docker run --rm --user 0:0 --network none --mount "type=bind,source=$webSecrets,target=/secrets" ianitores-webapp:development init-secrets --directory /secrets --hostname localhost
+# Provision dedicated control certificates as described in docs/daemon.md before Compose commands.
 docker compose -f dockers/compose.yaml run --rm --no-deps webapp bootstrap-admin --username admin
-docker compose -f dockers/compose.yaml up -d --no-deps webapp
+docker compose -f dockers/compose.yaml up -d webapp openvpn
 ```
 
 The bootstrap command prompts for a password of at least 12 characters and applies
@@ -31,7 +31,7 @@ Django's password validation. No default administrator/password is shipped. A
 pass a password directly on the command line. Bootstrap refuses to create another
 administrator once one exists; additional accounts are managed in Administration.
 
-Open `https://localhost:8443`. Only the webapp is started; OpenVPN is left stopped.
+Open `https://localhost:8443`. Both components are started; no VPN runs until requested.
 The initial UI contains no demonstration accounts, instances or fabricated live
 metrics. Create an instance to see its generated configuration, then add VPN users
 and groups to grant access and issue device profiles.
@@ -49,8 +49,8 @@ When run as root, provisioning assigns directory/files to UID/GID 10001, with
 directory mode 0700 and file mode 0600. This supports Linux file-backed Compose
 secret mounts; Docker Desktop additionally uses Windows filesystem access rules.
 If provisioning manually, ensure UID 10001 can read its assigned secrets, and keep
-CA signing keys/control credentials separate. The webapp currently mounts only
-its browser TLS pair and data key, not daemon control credentials.
+CA signing keys/control credentials separate. The webapp mounts its browser TLS pair, data key, control CA and client TLS pair.
+It does not mount the daemon server key or control CA signing key.
 
 The named webapp_data volume is initialized for UID 10001 by the Dockerfile.
 The running container needs no capabilities, uses a read-only root and writable
@@ -58,8 +58,8 @@ The running container needs no capabilities, uses a read-only root and writable
 HTTPS on 8443, and serves `/static/` directly. Its loopback-only HTTP listener on
 127.0.0.1:8080 permits only `/health/`; the same path is denied on browser HTTPS.
 Health checks migrated database tables through Apache/Django, independently of
-the daemon. Apache owns WSGI process lifecycle; its exit triggers Docker's restart
-policy. Docker init forwards signals and reaps children. Startup runs migrations
+the daemon. Apache owns WSGI lifecycle. The Python entrypoint supervises Apache and the
+controller together; an unexpected exit of either stops the container for restart. Docker init forwards signals and reaps children. Startup runs migrations
 and clears expired sessions/throttle records before starting Apache.
 
 ## Database selection
@@ -71,11 +71,11 @@ There is no SQLite container. MySQL uses the existing optional official image:
    secret directory, with distinct strong values and appropriate read permissions.
 2. Merge `dockers/compose.mysql.yaml` into every database-dependent command.
 3. Bootstrap the administrator against MySQL, then start `webapp` and its MySQL
-   dependency. Do not start `openvpn` for this inspection phase.
+   dependency and `openvpn`.
 
 ```powershell
 docker compose -f dockers/compose.yaml -f dockers/compose.mysql.yaml run --rm webapp bootstrap-admin --username admin
-docker compose -f dockers/compose.yaml -f dockers/compose.mysql.yaml up -d webapp
+docker compose -f dockers/compose.yaml -f dockers/compose.mysql.yaml up -d webapp openvpn
 ```
 
 Existing SQLite data is not transferred by changing the driver. Database transfer
@@ -114,7 +114,7 @@ destination/DNS policy, client limit and keepalive. Port/subnet/interface and
 cross-instance destination collisions are checked under one database mutation
 lock. Instances start with desired `stopped`, observed `unknown`. User-facing
 start/stop/restart/retire actions record desired revisions after confirmation;
-none signal a live daemon. Retiring keeps a tombstone/history and releases its
+the controller delivers them to the live daemon. Retiring keeps a tombstone/history and releases its
 port reservation; the UUID cannot be reused.
 
 Every configuration/action/CRL revision stores a Bundle row with manifest and
@@ -127,10 +127,10 @@ encrypted runtime files. The files are:
 | `server.crt`, `server.key` | Server-auth certificate and private key |
 | `crl.pem` | Signed full CRL, retaining every revoked device serial |
 
-The draft manifest records bundle version, instance UUID, revision, desired state,
+The version 1 manifest records bundle version, instance UUID, revision, desired state,
 restart ID, network policy and each file's name/size/SHA-256/mode/private flag.
-The future receiver must run OpenVPN with this bundle directory as its working
-directory and validate policy, directives, paths, signatures and session revisions.
+The receiver runs the supplied OpenVPN configuration with this bundle directory
+as cwd and validates policy, directives, paths, signatures and boot/session revisions.
 There are no arbitrary configuration uploads, scripts/plugins, shell execution,
 compression, DCO or full-tunnel settings. Host/container route overlap checks
 requiring runtime knowledge remain the daemon/operator's responsibility.
@@ -141,7 +141,7 @@ to one year and CRLs up to seven days. The Certificates tab provides manual CRL
 renewal; automatic renewal and server-certificate rotation remain future work.
 Expired trust prevents new start/restart requests and profile issuance. Renew
 CRLs before expiry; the current daemon separately enforces trust expiry on its
-own accepted material, but delivery of webapp CRLs is deferred.
+accepted material, including during controller outages.
 
 CA signing keys, server keys and all bundle file contents are encrypted using
 authenticated Fernet encryption with a data-key-derived key; they live in the
@@ -155,7 +155,8 @@ stored; certificates/serials/revocation history are stored. A lost download must
 be revoked and reissued. Removing the last effective grant or disabling the VPN
 user revokes affected devices and generates updated full CRLs/bundles in the same
 transaction. Existing revocations are never removed by re-enabling a user.
-These records do not disconnect clients until daemon delivery is implemented.
+Once applied, a new CRL restarts only the affected instance and disconnects its
+clients, preventing revoked sessions from remaining active.
 
 The Configuration tab previews only `server.conf`. Administrators can explicitly
 download a private ZIP; its contents must be protected. Inspection without private
@@ -172,8 +173,16 @@ Runtime variables: `IANITORES_PUBLIC_URL` (HTTPS origin, default
 `IANITORES_DATA_KEY_FILE`, `IANITORES_DB_DRIVER`, `IANITORES_SQLITE_PATH`,
 `IANITORES_ALLOWED_UDP_PORTS` (default 1194-1203), and the MySQL host/database/user/
 password-file settings already declared in the override. Apache listener ports
-are fixed internally; Compose changes the published browser port. No daemon
-delivery flag can enable unimplemented communication.
+are fixed internally; Compose changes the published browser port.
+
+Compose sets `IANITORES_DAEMON_DELIVERY=1` to supervise the controller alongside
+Apache. Standalone image runs default to disabled for independent inspection.
+`IANITORES_DAEMON_URL` defaults to `https://openvpn:9443`; control CA/cert/key paths
+are `IANITORES_CONTROL_CA_FILE`, `IANITORES_CONTROL_CERT_FILE`, and
+`IANITORES_CONTROL_KEY_FILE`. The client verifies server TLS and forbids redirects
+and proxies. Delivery errors leave work pending and mark runtime state unknown.
+The controller persists sequence, current boot, last contact and latest error;
+Instance rows persist accepted/applied revisions, boot, observation time and error.
 
 Build-time dependencies use Ubuntu's maintained package set, without pip or host
 installation. Verified packages: Apache 2.4.66-2ubuntu2.9, mod_wsgi 5.0.2-1build2,
@@ -188,15 +197,18 @@ docker run --rm --read-only --cap-drop ALL --tmpfs /tmp:mode=1777 -e DJANGO_SETT
 # Existing host Python orchestrates isolated Docker resources; no host packages.
 python webapp/tests/container_smoke.py
 python webapp/tests/mysql_smoke.py
+python dockers/tests/pipeline_smoke.py
 ```
 
 The Apache test uses disposable secrets/database storage, validates HTTPS without
 an insecure bypass, exercises real forms/downloads/static MIME types, inspects
 generated configuration after restart, and cleans its container/volume. The MySQL
 test runs the same workflow suite against official mysql:8.4 with temporary
-credentials and no published port. Tests do not start or contact the daemon.
-They do not prove VPN connectivity, daemon compatibility, production restore or
-release readiness. End-to-end daemon delivery remains deferred by user request.
+credentials and no published port. Those component tests run independently of
+the daemon. The pipeline test additionally proves real webapp-to-daemon delivery,
+OpenVPN connectivity, controller outage, restart resync, revocation, stop/retire
+and temporary daemon storage. Production restore and release acceptance remain
+outstanding; see the mandatory recovery constraints in the API guide.
 
 References: [Django with Apache/mod_wsgi](https://docs.djangoproject.com/en/5.2/topics/install/),
 [Django deployment checks](https://docs.djangoproject.com/en/5.2/ref/checks/),

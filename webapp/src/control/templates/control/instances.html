@@ -76,7 +76,7 @@
 <div>
 <span class="eyebrow">OBSERVED STATE</span>
 <strong>{{ selected.observed_state|title }}</strong>
-<small>No daemon observation</small>
+<small>{{ selected.observed_at|default_if_none:"No daemon observation" }} {{ selected.runtime_error }}</small>
 </div>
 <div>
 <span class="eyebrow">DESIRED STATE</span>
@@ -85,13 +85,13 @@
 </div>
 <div>
 <span class="eyebrow">CONFIGURATION</span>
-<strong class="pending">Pending delivery</strong>
+<strong class="pending">{% if selected.pending %}Pending delivery{% else %}Applied{% endif %}</strong>
 <small>Generated revision {{ selected.revision }}</small>
 </div>
 </div>
 <div class="bundle-heading">
 <h3>Configuration bundle</h3>
-<span class="muted small">Applied revision: {{ selected.applied_revision|default_if_none:'not observed' }}</span>
+<span class="muted small">Accepted: {{ selected.accepted_revision|default_if_none:'not observed' }} · Applied: {{ selected.applied_revision|default_if_none:'not observed' }}</span>
 </div>
 <div class="bundle-layout">
 <ul class="file-list">
@@ -128,7 +128,7 @@
 </div>
 <p class="muted">Revision {{ selected.revision }} · Relative file paths refer to this instance’s bundle directory.</p>
 <pre>{{ config_text|default:'Retired instance: no runtime configuration.' }}</pre>
-<p class="muted small">Private keys are encrypted in the database and never shown in this preview. Bundle delivery requires the future daemon receiver.</p>
+<p class="muted small">Private keys are encrypted in the database and never shown in this preview. Bundles are validated by the daemon before application.</p>
 {% if user.is_superuser %}
 <form action="{% url 'bundle-download' selected.id %}" method="post">
 {% csrf_token %}

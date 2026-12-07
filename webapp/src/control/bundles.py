@@ -1,4 +1,4 @@
-"""Draft bundle contract for the future daemon receiver. No network delivery."""
+"""Database-owned versioned bundles for the restricted daemon v2 receiver."""
 
 import hashlib
 import ipaddress
@@ -31,7 +31,7 @@ def generate(instance, material):
         "server.conf": server_config(instance), "ca.crt": material["ca_cert"], "server.crt": material["server_cert"],
         "server.key": material["server_key"], "crl.pem": material["crl"]}
     manifest = {"bundle_version": 1, "instance_id": str(instance.id), "revision": instance.revision,
-                "desired_state": instance.desired_state, "restart_id": str(instance.restart_id) if instance.restart_id else None,
+                "desired_state": instance.desired_state, "restart_id": str(instance.restart_id) if instance.restart_id and instance.desired_state != "deleted" else None,
                 "network_policy": instance.configuration,
                 "files": [{"name": name, "bytes": len(content.encode()), "sha256": hashlib.sha256(content.encode()).hexdigest(),
                            "mode": "0600", "private": name.endswith(".key")} for name, content in files.items()]}

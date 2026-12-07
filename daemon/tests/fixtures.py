@@ -62,3 +62,26 @@ def desired(material, revision=1, state="running", port=1194, subnet="10.88.0.0/
     return {"revision": revision, "desired_state": state, "config": {
         "port": port, "subnet": subnet, "allowed_destinations": [], "dns_servers": [],
         "max_clients": 32, "keepalive": {"interval": 5, "timeout": 15}, "pki": material}}
+
+
+def bundle(ident, body, runtime):
+    import hashlib
+    from ianitores_daemon.openvpn import permitted_config
+    config = body.get("config", {})
+    material = config.get("pki", {})
+    files = {} if body["desired_state"] == "deleted" else {
+        "server.conf": permitted_config(ident, config, runtime), "ca.crt": material["ca_cert"],
+        "server.crt": material["server_cert"], "server.key": material["server_key"], "crl.pem": material["crl"]}
+    return {"manifest": {"bundle_version": 1, "instance_id": ident, "revision": body["revision"],
+        "desired_state": body["desired_state"], "restart_id": body.get("restart_id"),
+        "network_policy": {k: v for k, v in config.items() if k != "pki"},
+        "files": [{"name": n, "bytes": len(v.encode()), "sha256": hashlib.sha256(v.encode()).hexdigest(),
+                   "mode": "0600", "private": n.endswith(".key")} for n, v in files.items()]}, "files": files}
+
+
+async def deliver(supervisor, ident, body):
+    from uuid import UUID
+    entries = {i: bundle(i, b, supervisor.settings.runtime) for i, b in supervisor.desired.items()}
+    entries[ident] = bundle(ident, body, supervisor.settings.runtime)
+    return await supervisor.accept_snapshot({"boot_id": supervisor.boot_id, "controller_id": supervisor.controller_id or str(UUID(int=1)),
+        "sequence": supervisor.sequence + 1, "instances": list(entries.values())})

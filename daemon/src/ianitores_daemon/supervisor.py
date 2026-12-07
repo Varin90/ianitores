@@ -1,18 +1,20 @@
-"""Durable acceptance and bounded foreground process supervision."""
+"""Session-scoped acceptance and bounded foreground process supervision."""
 
 import asyncio
-import copy
+import hashlib
+import json
 import logging
 import os
 import signal
 import shutil
 import time
 from datetime import datetime, timezone
+from uuid import uuid4
 
 from . import pki
-from .config import Conflict, Invalid, instance_id, interface, ipv4_network, validate
-from .openvpn import render
-from .state import Store
+from .bundles import unpack
+from .config import Conflict, Invalid, fields, instance_id, integer, interface, ipv4_network
+from .openvpn import materialize
 
 LOG = logging.getLogger(__name__)
 
@@ -37,29 +39,24 @@ class Supervisor:
     def __init__(self, settings, network):
         self.settings = settings
         self.network = network
-        self.store = Store(settings.state)
-        self.desired = self.store.load()
+        self.boot_id = str(uuid4())
+        self.sequence = 0
+        self.controller_id = None
+        self.snapshot_hash = None
+        self.desired = {}
+        self.files = {}
         self.instances = {}
         self.lock = asyncio.Lock()
         self.task = None
         self.closing = False
         self.last_tick = time.monotonic()
-        for ident, body in self.desired.items():
-            instance_id(ident)
-            validate(body, settings.ports)
-        if sum(v["desired_state"] != "deleted" for v in self.desired.values()) > 16:
-            raise Invalid("Too many persisted instances")
-        # Structural/reservation corruption prevents serving; expired PKI instead
-        # leaves that individual instance failed so a controller can renew it.
-        for ident, body in self.desired.items():
-            self.reservations(ident, body)
 
-    def reservations(self, ident, body):
+    def reservations(self, ident, body, desired):
         if body["desired_state"] == "deleted":
             return
         config = body["config"]
         self.network.validate(config)
-        for other, value in self.desired.items():
+        for other, value in desired.items():
             if other == ident or value["desired_state"] == "deleted":
                 continue
             c = value["config"]
@@ -68,35 +65,52 @@ class Supervisor:
             if any(ipv4_network(n).overlaps(ipv4_network(c["subnet"])) for n in config["allowed_destinations"]) or any(ipv4_network(n).overlaps(ipv4_network(config["subnet"])) for n in c["allowed_destinations"]):
                 raise Conflict("Destinations overlap another VPN instance")
 
-    async def accept(self, ident, body):
-        instance_id(ident)
-        validate(body, self.settings.ports)
+    def report(self):
+        return {"api_version": 2, "boot_id": self.boot_id, "sequence": self.sequence,
+                "controller_id": self.controller_id,
+                "instances": [self.status(i) for i in self.desired]}
+
+    async def accept_snapshot(self, snapshot):
+        fields(snapshot, ("boot_id", "controller_id", "sequence", "instances"))
+        instance_id(snapshot["controller_id"])
+        integer(snapshot["sequence"], 1, 2**53 - 1)
+        if not isinstance(snapshot["instances"], list) or len(snapshot["instances"]) > 256:
+            raise Invalid("Snapshot capacity exceeded")
+        digest = hashlib.sha256(json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         async with self.lock:
-            old = self.desired.get(ident)
-            if old:
-                if body == old:
-                    return False
-                if old["desired_state"] == "deleted" or body["revision"] <= old["revision"]:
-                    raise Conflict("Stale revision, changed retry or retired instance")
-            elif len(self.desired) >= 256:
-                raise Conflict("Snapshot capacity reached; tombstones must be retained")
-            if body["desired_state"] != "deleted":
-                active = sum(v["desired_state"] != "deleted" for k, v in self.desired.items() if k != ident)
-                if active >= 16:
-                    raise Conflict("At most 16 non-deleted instances are supported")
-                pki.check(body["config"]["pki"], old["config"]["pki"] if old else None)
-            self.reservations(ident, body)
-            updated = {**self.desired, ident: copy.deepcopy(body)}
-            # The API shields acceptance and drains it before shutdown.
-            try:
-                await asyncio.to_thread(self.store.save, updated)
-            except OSError:
-                # Rename may have succeeded before a directory fsync failed.
-                # Exit and reload rather than continue with ambiguous state.
-                self.closing = True
-                raise
-            self.desired = updated
-            LOG.info("accepted instance=%s revision=%s", ident, body["revision"])
+            if snapshot["boot_id"] != self.boot_id:
+                raise Conflict("Stale daemon session; rediscover status")
+            if self.controller_id not in (None, snapshot["controller_id"]):
+                raise Conflict("Controller identity changed")
+            if snapshot["sequence"] == self.sequence and digest == self.snapshot_hash:
+                return False
+            if snapshot["sequence"] <= self.sequence:
+                raise Conflict("Stale or changed snapshot retry")
+            desired, files = {}, {}
+            for bundle in snapshot["instances"]:
+                ident, body = unpack(bundle, self.settings)
+                if ident in desired:
+                    raise Invalid("Duplicate instance")
+                desired[ident], files[ident] = body, dict(bundle["files"])
+                old = self.desired.get(ident)
+                if old and body != old and (old["desired_state"] == "deleted" or body["revision"] <= old["revision"]):
+                    raise Conflict("Stale revision or retired instance")
+                if body["desired_state"] != "deleted":
+                    # Preserve expiry enforcement in reconciliation, without an
+                    # expired sibling blocking delivery of another VPN's CRL.
+                    pki.check(body["config"]["pki"], old["config"]["pki"] if old else None, require_current=False)
+            if set(self.desired) - set(desired):
+                raise Conflict("Snapshot must retain every instance and deletion tombstone")
+            if sum(v["desired_state"] != "deleted" for v in desired.values()) > 16:
+                raise Invalid("At most 16 active instances")
+            for ident, body in desired.items():
+                self.reservations(ident, body, desired)
+            # No awaits after validation: commit the whole authoritative snapshot
+            # in memory. An ACK is valid only for this boot, never durable storage.
+            self.desired, self.files = desired, files
+            self.sequence, self.controller_id = snapshot["sequence"], snapshot["controller_id"]
+            self.snapshot_hash = digest
+            LOG.info("snapshot accepted sequence=%s instances=%s", self.sequence, len(desired))
             return True
 
     def status(self, ident):
@@ -169,7 +183,7 @@ class Supervisor:
         if body["desired_state"] != "running":
             await self.stop(ident, item)
             if body["desired_state"] == "deleted":
-                directory = self.settings.state / ident
+                directory = self.settings.work / ident
                 if directory.exists():
                     shutil.rmtree(directory)
             item.applied = revision
@@ -196,10 +210,10 @@ class Supervisor:
             return
         try:
             await self.network.install(ident, body["config"])
-            path = render(ident, body["config"], self.settings.state / ident, self.settings.runtime)
+            path = materialize(self.files[ident], self.settings.work / ident)
             item.ready = asyncio.Event()
             item.process = await asyncio.create_subprocess_exec(
-                "/usr/sbin/openvpn", "--config", str(path), stdout=asyncio.subprocess.PIPE,
+                "/usr/sbin/openvpn", "--config", str(path), cwd=str(path.parent), stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT, start_new_session=True)
             item.reader = asyncio.create_task(self.drain(item.process, item.ready))
             item.started = time.monotonic()
@@ -210,8 +224,9 @@ class Supervisor:
     async def run(self):
         try:
             while not self.closing:
-                for ident, body in list(self.desired.items()):
-                    await self.reconcile(ident, body)
+                async with self.lock:
+                    for ident, body in self.desired.items():
+                        await self.reconcile(ident, body)
                 self.last_tick = time.monotonic()
                 await asyncio.sleep(0.5)
         finally:
@@ -221,3 +236,7 @@ class Supervisor:
         self.closing = True
         if self.task:
             await self.task
+        if self.settings.work.exists():
+            shutil.rmtree(self.settings.work)
+        self.desired.clear()
+        self.files.clear()

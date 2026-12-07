@@ -63,7 +63,7 @@ def main():
         docker("stop", "--time", "20", name)
         state = json.loads(docker("inspect", name))[0]["State"]
         assert state["ExitCode"] in (0, 143), "Unclean Apache shutdown"
-        print("PASS: UID 10001, read-only root, no capabilities, healthcheck, persistent configuration after restart, graceful shutdown; daemon tests deferred")
+        print("PASS: UID 10001, read-only root, no capabilities, healthcheck, persistent configuration after restart, graceful shutdown; independent webapp component test")
     except Exception:
         result = subprocess.run(["docker", "logs", name], text=True, capture_output=True)
         print(result.stdout[-6000:], result.stderr[-3000:])

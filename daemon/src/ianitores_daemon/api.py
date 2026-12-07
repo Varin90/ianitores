@@ -7,7 +7,6 @@ import time
 
 from aiohttp import web
 
-from . import __version__
 from .config import Conflict, Invalid
 
 
@@ -62,17 +61,10 @@ def application(supervisor):
         finally:
             active -= 1
 
-    app = web.Application(middlewares=[secure], client_max_size=384 * 1024)
+    app = web.Application(middlewares=[secure], client_max_size=8 * 1024 * 1024)
 
     async def status(request):
-        return web.json_response({"version": __version__, "api_version": 1,
-                                  "instances": [supervisor.status(i) for i in supervisor.desired]})
-
-    async def get(request):
-        value = supervisor.status(request.match_info["id"])
-        if value is None:
-            raise web.HTTPNotFound()
-        return web.json_response(value)
+        return web.json_response(supervisor.report())
 
     async def put(request):
         if request.content_type != "application/json":
@@ -80,9 +72,9 @@ def application(supervisor):
         body = strict_json(await request.read())
         if len(pending) >= 16:
             return web.json_response({"error": "Acceptance queue full; retry later"}, status=503)
-        # Shield durable acceptance from request deadlines/disconnects. Track it
-        # so shutdown waits for any still-running state write before stopping.
-        task = asyncio.create_task(supervisor.accept(request.match_info["id"], body))
+        # Shield atomic acceptance from request deadlines/disconnects. Track it
+        # so shutdown waits for any pending acceptance before stopping.
+        task = asyncio.create_task(supervisor.accept_snapshot(body))
         pending.add(task)
         def finished(task):
             pending.discard(task)
@@ -90,7 +82,7 @@ def application(supervisor):
                 task.exception()
         task.add_done_callback(finished)
         changed = await asyncio.shield(task)
-        return web.json_response(supervisor.status(request.match_info["id"]), status=202 if changed else 200)
+        return web.json_response(supervisor.report(), status=202 if changed else 200)
 
     pending = set()
 
@@ -100,9 +92,8 @@ def application(supervisor):
 
     app.on_shutdown.append(shutdown)
     app.on_cleanup.append(shutdown)
-    app.router.add_get("/v1/status", status)
-    app.router.add_get("/v1/instances/{id}", get)
-    app.router.add_put("/v1/instances/{id}/desired", put)
+    app.router.add_get("/v2/status", status)
+    app.router.add_put("/v2/snapshot", put)
     return app
 
 

@@ -6,6 +6,9 @@ import json
 import os
 from pathlib import Path
 import sys
+import signal
+import subprocess
+import time
 import urllib.request
 
 
@@ -51,6 +54,7 @@ def main():
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("serve")
     sub.add_parser("healthcheck")
+    sub.add_parser("controller")
     init = sub.add_parser("init-secrets")
     init.add_argument("--directory", type=Path, required=True)
     init.add_argument("--hostname", default="localhost")
@@ -75,6 +79,12 @@ def main():
         if args.command == "manage":
             from django.core.management import execute_from_command_line
             execute_from_command_line(["ianitores-webapp", *args.args])
+        elif args.command == "controller":
+            import fcntl
+            from control.controller import run
+            with Path("/run/ianitores/controller.lock").open("a") as controller_lock:
+                fcntl.flock(controller_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                run()
         elif args.command == "bootstrap-admin":
             from django.contrib.auth import get_user_model, password_validation
             from django.db import transaction
@@ -102,7 +112,7 @@ def main():
             files = bundles.inspect(bundle)
             print(bundles.manifest_json(bundle))
             print(files.get("server.conf", "Deletion tombstone: no runtime files"))
-            print("Private key contents omitted. Delivery to daemon deferred.")
+            print("Private key contents omitted.")
         else:
             state = Path(os.getenv("IANITORES_SQLITE_PATH", "/var/lib/ianitores/ianitores.sqlite3")).parent
             if os.getenv("IANITORES_DB_DRIVER", "sqlite") == "sqlite":
@@ -111,7 +121,38 @@ def main():
             from control.models import LoginThrottle
             LoginThrottle.objects.filter(window_start__lt=datetime.now(timezone.utc) - timedelta(days=1)).delete()
             call_command("clearsessions", verbosity=0)
-            os.execv("/usr/sbin/apache2", ["apache2", "-f", "/etc/ianitores/apache.conf", "-D", "FOREGROUND"])
+            from django.conf import settings
+            commands = [["/usr/sbin/apache2", "-f", "/etc/ianitores/apache.conf", "-D", "FOREGROUND"]]
+            if settings.DAEMON_DELIVERY_ENABLED:
+                commands.append(["/usr/local/bin/ianitores-webapp", "controller"])
+            children = []
+            stopped = False
+            def stop(*_):
+                nonlocal stopped
+                stopped = True
+            for sig in (signal.SIGTERM, signal.SIGINT):
+                signal.signal(sig, stop)
+            failed = False
+            try:
+                for command in commands:
+                    children.append(subprocess.Popen(command))
+                while not stopped:
+                    if any(child.poll() is not None for child in children):
+                        failed = True
+                        break
+                    time.sleep(0.2)
+            finally:
+                for child in children:
+                    if child.poll() is None:
+                        child.terminate()
+                for child in children:
+                    try:
+                        child.wait(timeout=25)
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+                        child.wait()
+            if failed:
+                raise RuntimeError("Apache or controller exited unexpectedly")
     except Exception as exc:
         # Do not log exception bodies from crypto, DB or form libraries.
         print(f"Webapp command failed ({type(exc).__name__}); check settings, secret files, permissions and command arguments.", file=sys.stderr)

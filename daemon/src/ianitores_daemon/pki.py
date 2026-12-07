@@ -9,7 +9,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID
 from .config import Invalid
 
 
-def check(material, previous=None):
+def check(material, previous=None, require_current=True):
     try:
         ca = x509.load_pem_x509_certificate(material["ca_cert"].encode())
         cert = x509.load_pem_x509_certificate(material["server_cert"].encode())
@@ -28,11 +28,11 @@ def check(material, previous=None):
         if ExtendedKeyUsageOID.SERVER_AUTH not in cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value:
             raise ValueError()
         for item in (ca, cert):
-            if not item.not_valid_before_utc <= now < item.not_valid_after_utc:
+            if now < item.not_valid_before_utc or (require_current and now >= item.not_valid_after_utc):
                 raise ValueError()
         if crl.issuer != ca.subject or not crl.is_signature_valid(ca.public_key()):
             raise ValueError()
-        if crl.next_update_utc is None or not crl.last_update_utc <= now < crl.next_update_utc:
+        if crl.next_update_utc is None or now < crl.last_update_utc or (require_current and now >= crl.next_update_utc):
             raise ValueError()
         if any(isinstance(ext.value, (x509.DeltaCRLIndicator, x509.IssuingDistributionPoint)) for ext in crl.extensions):
             raise ValueError()

@@ -1,5 +1,4 @@
-# Apache/Django webapp and Python daemon. Daemon delivery/testing is deferred;
-# start webapp alone with --no-deps. See ../docs/webapp.md and ../docs/daemon.md.
+# Apache/Django webapp with supervised controller and stateless Python daemon.
 name: ianitores
 
 services:
@@ -11,6 +10,7 @@ services:
     restart: unless-stopped
     init: true
     user: "10001:10001"
+    stop_grace_period: 60s
     read_only: true
     cap_drop: [ALL]
     security_opt:
@@ -20,6 +20,8 @@ services:
       IANITORES_PUBLIC_URL: "${IANITORES_PUBLIC_URL:-https://localhost:8443}"
       IANITORES_TLS_CERT_FILE: /run/secrets/webapp_server_cert
       IANITORES_TLS_KEY_FILE: /run/secrets/webapp_server_key
+      IANITORES_DAEMON_DELIVERY: "1"
+      IANITORES_DAEMON_URL: https://openvpn:9443
       IANITORES_DB_DRIVER: sqlite
       IANITORES_SQLITE_PATH: /var/lib/ianitores/ianitores.sqlite3
       IANITORES_DATA_KEY_FILE: /run/secrets/data_key
@@ -35,6 +37,9 @@ services:
       - webapp_server_cert
       - webapp_server_key
       - data_key
+      - control_ca
+      - webapp_client_cert
+      - webapp_client_key
     networks:
       frontend:
         gw_priority: 1
@@ -67,7 +72,6 @@ services:
       net.ipv4.ip_forward: "1"
     environment:
       IANITORES_LISTEN: ":9443"
-      IANITORES_STATE_DIR: /var/lib/ianitores
       IANITORES_RUNTIME_DIR: /run/ianitores
       IANITORES_TLS_CERT_FILE: /run/secrets/daemon_server_cert
       IANITORES_TLS_KEY_FILE: /run/secrets/daemon_server_key
@@ -77,11 +81,9 @@ services:
     # VPN traffic only. The daemon API has no published host port.
     ports:
       - "${IANITORES_VPN_BIND:-0.0.0.0}:1194-1203:1194-1203/udp"
-    volumes:
-      - daemon_data:/var/lib/ianitores
     tmpfs:
       - /tmp:size=16m,mode=1777
-      - /run/ianitores:size=16m,mode=0700
+      - /run/ianitores:size=32m,mode=0700
     secrets:
       - control_ca
       - daemon_server_cert
@@ -105,7 +107,6 @@ networks:
 
 volumes:
   webapp_data: {}
-  daemon_data: {}
 
 # These are paths only. No certificates, keys, or passwords are committed.
 secrets:

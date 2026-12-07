@@ -1,10 +1,9 @@
 # Deployment
 
-Apache/Django webapp and Python daemon images are implemented. Start the webapp
-independently for configuration generation and inspection; see the [webapp setup
-guide](webapp.md) for secret provisioning, administrator bootstrap and commands.
-Webapp-to-daemon delivery and integration tests are explicitly deferred. The
-daemon still uses its existing API/local snapshots; see [daemon operations](daemon.md).
+Apache/Django and the Python daemon are connected through private mutual TLS.
+The webapp supervises a controller loop that delivers complete database-owned
+bundles; the daemon starts OpenVPN from restricted temporary files. See the
+[webapp setup](webapp.md), [daemon operations](daemon.md) and [API v2](api/daemon-v2.md).
 No default credentials are shipped. Full milestone/release acceptance remains open.
 
 ## Container base images
@@ -40,14 +39,15 @@ docker compose -f dockers/compose.yaml config --quiet
 docker compose -f dockers/compose.yaml -f dockers/compose.mysql.yaml config --quiet
 ```
 
-After provisioning the webapp secrets and bootstrapping its administrator:
+After provisioning browser/data secrets, dedicated control TLS pairs/CA and
+bootstrapping the administrator:
 
 ```powershell
 # SQLite
-docker compose -f dockers/compose.yaml up --build -d --no-deps webapp
+docker compose -f dockers/compose.yaml up --build -d webapp openvpn
 
 # MySQL, as an alternative installation
-docker compose -f dockers/compose.yaml -f dockers/compose.mysql.yaml up --build -d webapp
+docker compose -f dockers/compose.yaml -f dockers/compose.mysql.yaml up --build -d webapp openvpn
 ```
 
 Selecting MySQL does not transfer existing SQLite data. M5 adds a validated
@@ -65,7 +65,8 @@ and isolation tests. A separate Linux production-host acceptance run remains
 outstanding. No host software installation or upgrade was required.
 Webapp workflow tests pass against SQLite and MySQL. Its restricted Apache HTTPS
 container passed forms/static/download/health/restart checks independently of the
-daemon. Historical daemon tests do not establish webapp-to-daemon compatibility.
+daemon. The full pipeline also passes real Apache-to-daemon-to-OpenVPN traffic and recovery
+checks; automated backup restore and production acceptance remain outstanding.
 
 The web UI binds to `127.0.0.1:8443` by default and uses HTTPS. An operator can set
 `IANITORES_WEB_BIND`, `IANITORES_WEB_PORT`, and `IANITORES_PUBLIC_URL` for intentional
@@ -100,7 +101,7 @@ The scaffold references ignored files under `agents_files/runtime/secrets/`:
 | --- | --- |
 | `webapp-server.crt`, `webapp-server.key` | Browser HTTPS certificate/key, with the intended hostname |
 | `control-ca.crt` | Public CA certificate for the separate control trust domain |
-| `webapp-client.crt`, `webapp-client.key` | Future controller client certificate/key; not mounted into webapp while delivery is deferred |
+| `webapp-client.crt`, `webapp-client.key` | Controller client-auth certificate/key, DNS SAN ianitores-webapp; mounted only into webapp |
 | `daemon-server.crt`, `daemon-server.key` | Server-auth certificate/key with DNS SAN `openvpn` |
 | `data-encryption.key` | Exactly 32 raw random bytes, created by init-secrets or provisioned manually |
 | `mysql-app-password` | Optional MySQL application password |
@@ -123,11 +124,25 @@ remapping of file-backed secrets. The webapp Dockerfile initializes
 
 Environment variables contain settings and secret paths, not passwords. Daemon
 variables and healthcheck are implemented. Webapp browser TLS, database and data-key
-variables are implemented; control delivery variables are deferred. The MySQL override uses the official image's
+variables and control delivery variables are implemented. The MySQL override uses the official image's
 `MYSQL_PASSWORD_FILE` and `MYSQL_ROOT_PASSWORD_FILE` support. Changing these files
 does not change passwords in an already-initialized database: rotate credentials
 in MySQL and update consumers deliberately.
 [Official image initialization behavior](https://github.com/docker-library/docs/blob/master/mysql/README.md).
+
+## Persistent data and upgrades
+
+Only the webapp/database owns persistent application state. The daemon has no
+`daemon_data` mount and writes instance files only to `/run/ianitores` tmpfs.
+Its restart starts empty and requires webapp/database redelivery. Existing old
+daemon volumes are not automatically deleted during upgrade; protect/dispose
+of any historical private snapshots deliberately. v1 clients must migrate to v2.
+Webapp startup applies migration 0003 for controller/observation state.
+
+Back up the DB consistently and preserve its external encryption key separately.
+Follow [explicit recovery rules](api/daemon-v2.md#restart-and-backup-recovery)
+before restoring a backup; a stateless daemon cannot detect a stale DB after both
+have restarted. Automated safe restore/transfer is not implemented.
 
 ## Release prerequisites
 

@@ -36,7 +36,7 @@ def main():
                      "-v", volume + ":/secrets:ro", "-e", "DJANGO_SETTINGS_MODULE=ianitores.testsettings", "-e", "IANITORES_DB_DRIVER=mysql",
                      "-e", "IANITORES_MYSQL_PASSWORD_FILE=/secrets/app-password", "-e", "IANITORES_TEST_DATABASE=test_ianitores",
                      image, "manage", "test", "control", "--noinput", "--keepdb", "-v", "1"))
-        print("PASS: MySQL migrations, queries, encrypted bundles and workflows; daemon testing deferred")
+        print("PASS: MySQL migrations, queries, encrypted bundles and workflows; component suite runs without daemon")
     finally:
         subprocess.run(["docker", "rm", "-f", server], capture_output=True)
         subprocess.run(["docker", "volume", "rm", volume], capture_output=True)

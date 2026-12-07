@@ -13,7 +13,7 @@ from uuid import uuid4
 
 import aiohttp
 
-from fixtures import PKI, desired
+from fixtures import PKI, desired, bundle
 
 DATA = Path("/data")
 
@@ -53,10 +53,14 @@ async def probe():
     context = ssl.create_default_context(cafile=str(DATA / "control-ca.crt"))
     context.load_cert_chain(DATA / "webapp.crt", DATA / "webapp.key")
     async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=context), timeout=aiohttp.ClientTimeout(total=5)) as api:
-        endpoint = f"https://openvpn:9443/v1/instances/{request['id']}"
+        endpoint = "https://openvpn:9443/v2"
         for attempt in range(30):
             try:
-                async with api.put(endpoint + "/desired", json=request["body"]) as response:
+                async with api.get(endpoint + "/status") as response:
+                    report = await response.json()
+                snapshot = {"boot_id": report["boot_id"], "controller_id": str(uuid4()), "sequence": 1,
+                    "instances": [bundle(request["id"], request["body"], Path("/run/ianitores"))]}
+                async with api.put(endpoint + "/snapshot", json=snapshot) as response:
                     assert response.status in (200, 202), "desired state rejected"
                 break
             except aiohttp.ClientConnectionError:
@@ -64,8 +68,8 @@ async def probe():
         else:
             raise AssertionError("API did not start")
         for attempt in range(50):
-            async with api.get(endpoint) as response:
-                state = await response.json()
+            async with api.get(endpoint + "/status") as response:
+                state = (await response.json())["instances"][0]
             if state["observed_state"] == "running":
                 break
             await asyncio.sleep(0.5)

@@ -36,7 +36,7 @@ def main():
                "--entrypoint", "python3", image, "/tests/container_probe.py", "target")
         docker("create", "--name", server, "--network", network, "--network-alias", "openvpn", "--init", *restriction,
                "--sysctl", "net.ipv4.ip_forward=1", "--tmpfs", "/run/ianitores:mode=0700", "-v", volume + ":/data",
-               "-e", "IANITORES_STATE_DIR=/data/state", "-e", "IANITORES_TLS_CERT_FILE=/data/server.crt",
+               "-e", "IANITORES_TLS_CERT_FILE=/data/server.crt",
                "-e", "IANITORES_TLS_KEY_FILE=/data/server.key", "-e", "IANITORES_CONTROL_CA_FILE=/data/control-ca.crt", image)
         docker("network", "connect", "--gw-priority", "1", egress, server)
         docker("start", server)

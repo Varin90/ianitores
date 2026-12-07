@@ -98,7 +98,7 @@ def validate(value, ports):
 
 @dataclass(frozen=True)
 class Settings:
-    state: Path
+    work: Path
     runtime: Path
     host: str
     port: int
@@ -114,7 +114,8 @@ class Settings:
         low, high = map(int, os.getenv("IANITORES_ALLOWED_UDP_PORTS", "1194-1203").split("-"))
         if not 1024 <= low <= high <= 65535 or high - low > 255:
             raise Invalid("Invalid UDP port range")
-        return cls(Path(os.getenv("IANITORES_STATE_DIR", "/var/lib/ianitores")),
+        runtime = Path(os.getenv("IANITORES_RUNTIME_DIR", "/run/ianitores"))
+        return cls(runtime / "instances",
                    Path(os.getenv("IANITORES_RUNTIME_DIR", "/run/ianitores")), host or "0.0.0.0", int(port),
                    os.environ["IANITORES_TLS_CERT_FILE"], os.environ["IANITORES_TLS_KEY_FILE"],
                    os.environ["IANITORES_CONTROL_CA_FILE"],

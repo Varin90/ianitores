@@ -1,6 +1,5 @@
-"""One atomically replaced, fsynced snapshot; callers serialize writes."""
+"""Private atomic writes within temporary runtime storage."""
 
-import json
 import os
 from pathlib import Path
 
@@ -23,23 +22,3 @@ def atomic_write(path, data, mode=0o600):
             os.close(directory)
     finally:
         temp.unlink(missing_ok=True)
-
-
-class Store:
-    def __init__(self, directory):
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(directory, 0o700)
-        self.path = directory / "desired.json"
-
-    def load(self):
-        if not self.path.exists():
-            return {}
-        if self.path.stat().st_size > 32 * 1024 * 1024:
-            raise ValueError("State snapshot exceeds limit")
-        value = json.loads(self.path.read_text())
-        if not isinstance(value, dict) or len(value) > 256:
-            raise ValueError("Invalid state snapshot")
-        return value
-
-    def save(self, value):
-        atomic_write(self.path, json.dumps(value, sort_keys=True, separators=(",", ":")).encode())

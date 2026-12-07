@@ -123,7 +123,7 @@
 <div class="notice {{ message.tags }}" role="status">{{ message }}</div>
 {% endfor %}{% block content %}{% endblock %}
 </main>
-<footer>Ianitores · Configuration stored in your database · Daemon delivery deferred</footer>
+<footer>Ianitores · Configuration stored in your database · {% if delivery_enabled %}Daemon synchronization enabled{% else %}Daemon synchronization disabled{% endif %}</footer>
 </div>
 </body>
 </html>

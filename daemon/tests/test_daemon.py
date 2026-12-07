@@ -12,12 +12,11 @@ from uuid import uuid4
 import aiohttp
 from aiohttp import web
 
-from fixtures import PKI, desired
+from fixtures import PKI, desired, bundle, deliver
 from ianitores_daemon import pki
 from ianitores_daemon.api import application, strict_json, tls_context
 from ianitores_daemon.config import Conflict, Invalid, Settings, validate
 from ianitores_daemon.network import Network
-from ianitores_daemon.state import Store
 from ianitores_daemon.supervisor import Supervisor
 
 
@@ -101,31 +100,70 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         await self.supervisor.close()
         self.temp.cleanup()
 
-    async def test_durable_idempotent_reservations_and_tombstones(self):
-        self.assertTrue(await self.supervisor.accept(self.ident, self.body))
-        self.assertFalse(await self.supervisor.accept(self.ident, self.body))
-        self.assertEqual(self.supervisor.desired, Store(self.settings.state).load())
-        self.assertEqual((self.settings.state / "desired.json").stat().st_mode & 0o777, 0o600)
+    def snapshot(self, entries=None, sequence=None):
+        return {"boot_id": self.supervisor.boot_id, "controller_id": str(uuid4()) if self.supervisor.controller_id is None else self.supervisor.controller_id,
+                "sequence": sequence or self.supervisor.sequence + 1,
+                "instances": entries if entries is not None else [bundle(self.ident, self.body, self.settings.runtime)]}
+
+    async def test_atomic_snapshots_sessions_retries_tombstones(self):
+        sent = self.snapshot()
+        self.assertTrue(await self.supervisor.accept_snapshot(sent))
+        self.assertFalse(await self.supervisor.accept_snapshot(sent))
+        for changed in ({**sent, "boot_id": str(uuid4()), "sequence": 2},
+                        {**sent, "instances": [], "sequence": 2},
+                        {**sent, "instances": []}):
+            with self.assertRaises(Conflict):
+                await self.supervisor.accept_snapshot(changed)
         changed = copy.deepcopy(self.body)
         changed["config"]["max_clients"] = 31
         with self.assertRaises(Conflict):
-            await self.supervisor.accept(self.ident, changed)
+            await deliver(self.supervisor, self.ident, changed)
         with self.assertRaises(Conflict):
-            await self.supervisor.accept(str(uuid4()), self.body)
+            await deliver(self.supervisor, str(uuid4()), self.body)
+        self.assertEqual(len(self.supervisor.desired), 1)
         deleted = {"revision": 2, "desired_state": "deleted"}
-        await self.supervisor.accept(self.ident, deleted)
-        self.assertFalse(await self.supervisor.accept(self.ident, deleted))
+        await deliver(self.supervisor, self.ident, deleted)
         with self.assertRaises(Conflict):
-            await self.supervisor.accept(self.ident, {**self.body, "revision": 3})
+            await deliver(self.supervisor, self.ident, {**self.body, "revision": 3})
         restarted = Supervisor(self.settings, FakeNetwork())
-        self.assertEqual(restarted.desired[self.ident], deleted)
-        self.assertNotIn("server_key", json.dumps(self.supervisor.status(self.ident)))
+        self.assertEqual(restarted.desired, {})
+        self.assertNotEqual(restarted.boot_id, self.supervisor.boot_id)
+        self.assertFalse((self.settings.work / "desired.json").exists())
+        self.assertNotIn("server_key", json.dumps(self.supervisor.report()))
 
-    async def test_failed_write_does_not_accept(self):
-        with patch.object(self.supervisor.store, "save", side_effect=OSError("disk full")):
-            with self.assertRaises(OSError):
-                await self.supervisor.accept(self.ident, self.body)
-        self.assertEqual(self.supervisor.desired, {})
+    async def test_bundle_rejects_hash_paths_directives_and_policy_mismatch(self):
+        import hashlib
+        good = bundle(self.ident, self.body, self.settings.runtime)
+        for kind in ("hash", "path", "script", "policy", "duplicate", "key"):
+            entry = copy.deepcopy(good)
+            if kind == "hash":
+                entry["files"]["server.conf"] += "\n"
+            elif kind == "path":
+                entry["manifest"]["files"][0]["name"] = "../server.conf"
+            elif kind == "script":
+                entry["files"]["server.conf"] += "up /bin/true\n"
+                data = entry["files"]["server.conf"].encode()
+                entry["manifest"]["files"][0].update(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+            elif kind == "policy":
+                entry["manifest"]["network_policy"]["port"] = 1195
+            elif kind == "duplicate":
+                entry["manifest"]["files"][1] = entry["manifest"]["files"][0]
+            else:
+                entry["files"]["ca.key"] = "forbidden"
+            with self.subTest(kind=kind), self.assertRaises(Invalid):
+                await self.supervisor.accept_snapshot(self.snapshot([entry]))
+            self.assertEqual(self.supervisor.desired, {})
+
+    async def test_expired_sibling_does_not_block_security_updates(self):
+        expired = copy.deepcopy(self.body)
+        expired["config"]["pki"]["crl"] = self.vpn.crl(expired=True)
+        await deliver(self.supervisor, self.ident, expired)
+        await self.supervisor.reconcile(self.ident, expired)
+        self.assertEqual(self.supervisor.status(self.ident)["observed_state"], "failed")
+        self.assertIsNone(self.supervisor.instances[self.ident].process)
+        other = desired(PKI().material(), port=1195, subnet="10.89.0.0/24")
+        await deliver(self.supervisor, str(uuid4()), other)
+        self.assertEqual(len(self.supervisor.desired), 2)
 
     async def test_process_readiness_crash_recovery_stop_and_revision_retry(self):
         real_spawn = asyncio.create_subprocess_exec
@@ -135,11 +173,11 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
                                     "import time; print('Initialization Sequence Completed'); time.sleep(120)", **kwargs)
 
         with patch("ianitores_daemon.supervisor.asyncio.create_subprocess_exec", fake_spawn):
-            await self.supervisor.accept(self.ident, self.body)
+            await deliver(self.supervisor, self.ident, self.body)
             self.supervisor.task = asyncio.create_task(self.supervisor.run())
             await until(lambda: self.supervisor.status(self.ident)["observed_state"] == "running")
             first = self.supervisor.instances[self.ident].process
-            await self.supervisor.accept(self.ident, {**self.body, "revision": 2})
+            await deliver(self.supervisor, self.ident, {**self.body, "revision": 2})
             await until(lambda: self.supervisor.status(self.ident)["applied_revision"] == 2)
             self.assertIs(self.supervisor.instances[self.ident].process, first)
             first.send_signal(signal.SIGKILL)
@@ -148,14 +186,14 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
                         self.supervisor.status(self.ident)["observed_state"] == "running")
             second = self.supervisor.instances[self.ident].process
             restart_id = str(uuid4())
-            await self.supervisor.accept(self.ident, {**self.body, "revision": 3, "restart_id": restart_id})
+            await deliver(self.supervisor, self.ident, {**self.body, "revision": 3, "restart_id": restart_id})
             await until(lambda: self.supervisor.status(self.ident)["applied_revision"] == 3)
             self.assertIsNotNone(second.returncode)
             third = self.supervisor.instances[self.ident].process
-            await self.supervisor.accept(self.ident, {**self.body, "revision": 4, "restart_id": restart_id})
+            await deliver(self.supervisor, self.ident, {**self.body, "revision": 4, "restart_id": restart_id})
             await until(lambda: self.supervisor.status(self.ident)["applied_revision"] == 4)
             self.assertIs(self.supervisor.instances[self.ident].process, third)
-            await self.supervisor.accept(self.ident, {**self.body, "revision": 5, "desired_state": "stopped"})
+            await deliver(self.supervisor, self.ident, {**self.body, "revision": 5, "desired_state": "stopped"})
             await until(lambda: self.supervisor.status(self.ident)["applied_revision"] == 5)
             self.assertIsNotNone(third.returncode)
             await asyncio.sleep(1)
@@ -190,23 +228,24 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             for name, authority in ((None, None), ("ianitores-webapp", PKI())):
                 async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=self.client_context(name, authority))) as client:
                     with self.assertRaises(aiohttp.ClientError):
-                        await client.get(url + "/v1/status")
+                        await client.get(url + "/v2/status")
             async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=self.client_context("wrong-client"))) as client:
-                async with client.get(url + "/v1/status") as response:
+                async with client.get(url + "/v2/status") as response:
                     self.assertEqual(response.status, 403)
             async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=self.client_context("ianitores-webapp"))) as client:
-                endpoint = url + f"/v1/instances/{self.ident}/desired"
+                endpoint = url + "/v2/snapshot"
+                sent = self.snapshot()
                 for expected in (202, 200):
-                    async with client.put(endpoint, json=self.body) as response:
+                    async with client.put(endpoint, json=sent) as response:
                         self.assertEqual(response.status, expected)
                         self.assertNotIn("PRIVATE KEY", await response.text())
-                async with client.put(endpoint, json={**self.body, "revision": 0}) as response:
+                async with client.put(endpoint, json={**sent, "sequence": 0}) as response:
                     self.assertEqual(response.status, 422)
-                async with client.put(endpoint, json={**self.body, "desired_state": "stopped"}) as response:
+                async with client.put(endpoint, json={**sent, "instances": []}) as response:
                     self.assertEqual(response.status, 409)
-                async with client.put(endpoint, data=b"x" * (385 * 1024), headers={"Content-Type": "application/json"}) as response:
+                async with client.put(endpoint, data=b"x" * (8 * 1024 * 1024 + 1), headers={"Content-Type": "application/json"}) as response:
                     self.assertEqual(response.status, 413)
-                async with client.get(url + "/v1/status") as response:
+                async with client.get(url + "/v2/status") as response:
                     self.assertEqual(response.status, 200)
         finally:
             await runner.cleanup()

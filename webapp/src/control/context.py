@@ -1,5 +1,7 @@
+from django.conf import settings
+from django.db.models import F
 from .auth import can_manage
-from .models import Instance, VPNGroup, VPNUser
+from .models import ControllerState, Instance, VPNGroup, VPNUser
 
 
 def shell(request):
@@ -7,5 +9,6 @@ def shell(request):
         return {}
     instances = Instance.objects.exclude(desired_state="deleted")
     return {"counts": {"instances": instances.count(), "users": VPNUser.objects.count(), "groups": VPNGroup.objects.count(),
-                       "pending": instances.filter(applied_revision__isnull=True).count()},
+                       "pending": instances.exclude(applied_revision=F("revision")).count()},
+            "delivery_enabled": settings.DAEMON_DELIVERY_ENABLED, "controller": ControllerState.objects.filter(pk=1).first(),
             "can_manage": can_manage(request.user), "section": getattr(request.resolver_match, "url_name", "")}

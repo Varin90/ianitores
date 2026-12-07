@@ -8,6 +8,14 @@ class ControlLock(models.Model):
     id = models.PositiveSmallIntegerField(primary_key=True, default=1)
 
 
+class ControllerState(models.Model):
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1)
+    sequence = models.PositiveBigIntegerField(default=0)
+    boot_id = models.CharField(max_length=36, blank=True)
+    last_contact = models.DateTimeField(null=True)
+    error = models.CharField(max_length=160, blank=True)
+
+
 class Instance(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=80, unique=True)
@@ -23,6 +31,9 @@ class Instance(models.Model):
     crl_expires = models.DateTimeField()
     observed_state = models.CharField(max_length=16, default="unknown")
     applied_revision = models.PositiveBigIntegerField(null=True)
+    accepted_revision = models.PositiveBigIntegerField(null=True)
+    daemon_boot_id = models.CharField(max_length=36, blank=True)
+    runtime_error = models.CharField(max_length=160, blank=True)
     observed_at = models.DateTimeField(null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

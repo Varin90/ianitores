@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from uuid import uuid4
 
-from fixtures import PKI, desired
+from fixtures import PKI, desired, deliver
 from test_daemon import until
 from ianitores_daemon.config import Settings
 from ianitores_daemon.network import Network, command
@@ -30,23 +30,23 @@ class RealOpenVPNTests(unittest.IsolatedAsyncioTestCase):
             a = desired(PKI().material())
             b = desired(PKI().material(), port=1195, subnet="10.89.0.0/24")
             try:
-                await supervisor.accept(first, a)
-                await supervisor.accept(second, b)
+                await deliver(supervisor, first, a)
+                await deliver(supervisor, second, b)
                 supervisor.task = asyncio.create_task(supervisor.run())
                 await until(lambda: all(supervisor.status(i)["observed_state"] == "running" for i in (first, second)), 25)
                 other_process = supervisor.instances[second].process
-                await supervisor.accept(first, {"revision": 2, "desired_state": "deleted"})
+                await deliver(supervisor, first, {"revision": 2, "desired_state": "deleted"})
                 await until(lambda: supervisor.status(first)["applied_revision"] == 2)
                 self.assertIs(supervisor.instances[second].process, other_process)
                 self.assertIsNone(other_process.returncode)
                 self.assertFalse(network.rules[first])
                 self.assertTrue(network.rules[second])
-                self.assertFalse((settings.state / first).exists())
+                self.assertFalse((settings.work / first).exists())
             finally:
                 await supervisor.close()
             self.assertFalse(any(network.rules.values()))
 
-    async def test_handshake_recovery_revocation_persistence_and_cleanup(self):
+    async def test_handshake_recovery_revocation_redelivery_and_cleanup(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             runtime = root / "run"
@@ -91,7 +91,7 @@ class RealOpenVPNTests(unittest.IsolatedAsyncioTestCase):
                     await proc.communicate()
 
             try:
-                await supervisor.accept(ident, body)
+                await deliver(supervisor, ident, body)
                 supervisor.task = asyncio.create_task(supervisor.run())
                 await until(lambda: supervisor.status(ident)["observed_state"] == "running", 25)
                 self.assertEqual(supervisor.status(ident)["applied_revision"], 1)
@@ -103,14 +103,16 @@ class RealOpenVPNTests(unittest.IsolatedAsyncioTestCase):
                 await supervisor.close()
                 supervisor = Supervisor(settings, network)
                 supervisor.task = asyncio.create_task(supervisor.run())
+                self.assertEqual(supervisor.desired, {})
+                await deliver(supervisor, ident, body)
                 await until(lambda: supervisor.status(ident)["observed_state"] == "running", 25)
                 updated = copy.deepcopy(body)
                 updated["revision"] = 2
                 updated["config"]["pki"]["crl"] = authority.crl([client_cert.serial_number])
-                await supervisor.accept(ident, updated)
+                await deliver(supervisor, ident, updated)
                 await until(lambda: supervisor.status(ident)["applied_revision"] == 2, 25)
                 await client_connect(expect_success=False)
-                await supervisor.accept(ident, {**updated, "revision": 3, "desired_state": "stopped"})
+                await deliver(supervisor, ident, {**updated, "revision": 3, "desired_state": "stopped"})
                 await until(lambda: supervisor.status(ident)["applied_revision"] == 3)
                 self.assertIsNone(supervisor.instances[ident].process)
             finally:

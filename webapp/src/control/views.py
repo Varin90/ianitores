@@ -109,7 +109,7 @@ def instance_edit(request, instance_id=None):
     if request.method == "POST" and form.is_valid():
         try:
             instance = services.save_instance(request.user, form.cleaned_data, instance_id)
-            messages.success(request, "Configuration generated and saved. Daemon delivery is deferred.")
+            messages.success(request, "Configuration generated and saved for daemon delivery.")
             return redirect("instance", instance_id=instance.id)
         except ValidationError as exc:
             form.add_error(None, exc)
@@ -126,12 +126,12 @@ def instance_action(request, instance_id, action):
     if request.method == "POST":
         try:
             services.instance_action(request.user, instance_id, action)
-            messages.success(request, "Request saved as a new revision. Delivery to the daemon is deferred.")
+            messages.success(request, "Request saved as a new revision for daemon delivery.")
         except ValidationError as exc:
             messages.error(request, " ".join(exc.messages))
         return redirect("instance", instance_id=instance_id)
     return render(request, "control/confirm.html", {"title": f"{action.replace('-', ' ').title()}: {instance.name}",
-                  "description": "This records a desired change and generates a new bundle. No daemon command is sent yet. When delivery is implemented, stop/restart/configuration changes disconnect active clients; retiring permanently reserves the instance ID.", "button": "Confirm request"})
+                  "description": "This saves a new bundle for daemon synchronization. Stop, restart and configuration changes disconnect active clients when applied. Retiring permanently reserves the instance ID.", "button": "Confirm request"})
 
 
 @permitted(admin=True)

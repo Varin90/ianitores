@@ -68,8 +68,11 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = 256 * 1024
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 300
 STATIC_URL = "/static/"
 ALLOWED_UDP_PORTS = os.getenv("IANITORES_ALLOWED_UDP_PORTS", "1194-1203")
-# No controller worker or daemon network calls in this implementation.
-DAEMON_DELIVERY_ENABLED = False
+DAEMON_DELIVERY_ENABLED = os.getenv("IANITORES_DAEMON_DELIVERY", "0") == "1"
+DAEMON_URL = os.getenv("IANITORES_DAEMON_URL", "https://openvpn:9443")
+DAEMON_CA = os.getenv("IANITORES_CONTROL_CA_FILE", "/run/secrets/control_ca")
+DAEMON_CERT = os.getenv("IANITORES_CONTROL_CERT_FILE", "/run/secrets/webapp_client_cert")
+DAEMON_KEY = os.getenv("IANITORES_CONTROL_KEY_FILE", "/run/secrets/webapp_client_key")
 LOGGING = {"version": 1, "disable_existing_loggers": False,
            "handlers": {"null": {"class": "logging.NullHandler"}},
            "loggers": {"django.request": {"handlers": ["null"], "propagate": False},

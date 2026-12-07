@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import shutil
 import sys
 
 import aiohttp
@@ -31,14 +32,15 @@ async def healthcheck():
 async def serve():
     os.umask(0o077)
     settings = Settings.environment()
-    if any(not re.fullmatch(r"/[A-Za-z0-9_./-]+", str(p)) for p in (settings.state, settings.runtime)):
+    if any(not re.fullmatch(r"/[A-Za-z0-9_./-]+", str(p)) for p in (settings.work, settings.runtime)):
         raise ValueError("State and runtime paths must use absolute, simple Unix paths")
-    settings.state.mkdir(parents=True, exist_ok=True, mode=0o700)
     settings.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(settings.runtime, 0o700)
-    # One writer/supervisor per data directory; lock survives atomic snapshots.
-    with (settings.state / "daemon.lock").open("a") as lock:
+    # One supervisor per private runtime directory.
+    with (settings.runtime / "daemon.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if settings.work.exists():
+            shutil.rmtree(settings.work)
         context = tls_context(settings)
         network = Network()
         await network.discover()
@@ -60,7 +62,7 @@ async def serve():
             await web.TCPSite(api, settings.host, settings.port, ssl_context=context, backlog=64).start()
             supervisor.task = asyncio.create_task(supervisor.run())
             waiter = asyncio.create_task(stopped.wait())
-            logging.info("daemon ready api_version=1")
+            logging.info("daemon ready api_version=2")
             await asyncio.wait((waiter, supervisor.task), return_when=asyncio.FIRST_COMPLETED)
             if supervisor.task.done():
                 await supervisor.task

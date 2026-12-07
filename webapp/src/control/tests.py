@@ -199,3 +199,39 @@ class WebappTests(TestCase):
         bundle.manifest["files"][0]["sha256"] = "0" * 64
         with self.assertRaises(ValueError):
             bundles.inspect(bundle)
+
+    def test_controller_sequences_observations_and_database_rollback_fence(self):
+        from . import controller
+        from .models import ControllerState
+        from uuid import uuid4
+        instance = self.create_instance()
+        status = {"api_version": 2, "boot_id": str(uuid4()), "controller_id": None, "sequence": 0}
+        sent = controller.snapshot(status)
+        self.assertEqual(sent["instances"][0]["manifest"]["instance_id"], str(instance.id))
+        report = {**status, "sequence": sent["sequence"], "controller_id": controller.identity(), "instances": [{
+            "id": str(instance.id), "accepted_revision": 1, "applied_revision": 1, "observed_state": "stopped",
+            "error": None, "observed_at": None}]}
+        controller.observe(report, sent)
+        instance.refresh_from_db()
+        self.assertFalse(instance.pending)
+        self.assertEqual(instance.accepted_revision, 1)
+        with self.assertRaises(ValueError):
+            controller.snapshot({**status, "sequence": sent["sequence"] + 10})
+        self.assertEqual(ControllerState.objects.get().sequence, sent["sequence"])
+        newer = controller.snapshot({**report, "instances": []})
+        with self.assertRaises(ValueError):
+            controller.observe(report, sent)
+        self.assertGreater(newer["sequence"], sent["sequence"])
+        controller.unavailable()
+        instance.refresh_from_db()
+        self.assertEqual(instance.observed_state, "unknown")
+        self.assertTrue(instance.pending)
+
+    def test_retirement_after_restart_generates_receiver_compatible_tombstone(self):
+        instance = self.create_instance()
+        for action in ("start", "restart", "retire"):
+            services.instance_action(self.admin, instance.id, action)
+        instance.refresh_from_db()
+        manifest = instance.bundles.first().manifest
+        self.assertIsNone(manifest["restart_id"])
+        self.assertEqual(manifest["files"], [])

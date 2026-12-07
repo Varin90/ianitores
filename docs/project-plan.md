@@ -1,11 +1,9 @@
 # Ianitores project plan
 
-Status: daemon and Apache/Django webapp implemented, 2026-12-07. Webapp-to-daemon
-delivery and integration testing are deferred; generated instance files are inspected locally.
-Python for the daemon, a dedicated webserver, and Ubuntu 26.04 application
-container bases reflect user preferences.
-Other choices below remain recommendations unless marked implemented in
-[daemon operations](daemon.md). The full milestone acceptance criteria remain open.
+Status: daemon, Apache/Django webapp and complete bundle delivery implemented.
+Real UI-to-daemon-to-OpenVPN traffic/recovery checks run on Docker Desktop Linux.
+Python, Apache and Ubuntu 26.04 reflect user preferences. Full milestone/release
+acceptance (including restore and standalone Linux) remains open.
 
 Ianitores will manage OpenVPN Community Edition server instances through a web
 application and a small process supervisor. The priorities are understandable
@@ -85,7 +83,8 @@ text status labels, sufficient contrast and keyboard-operable controls. Design
 empty, loading, pending, disconnected and failure states explicitly; keep cached
 observations visibly stale when the daemon is unreachable. The implementation uses
 Python/Django and the user-selected Apache. The original mockup retains illustrative
-running states; the functional UI shows unknown runtime state and deferred delivery.
+running states; the functional UI shows recorded observations, accepted/applied revisions and
+unknown state when synchronization fails.
 
 ## Initial product scope
 
@@ -132,7 +131,7 @@ docs/
   deployment.md                 Compose usage and implementation prerequisites
 ```
 
-Current component source layout (cross-container daemon integration remains future):
+Current source layout:
 
 ```text
 webapp/
@@ -143,6 +142,7 @@ webapp/
     forms.py, services.py       Validation, mutation transactions, grants and revisions
     crypto.py, pki.py           Encryption, issuance, revocation lists and profiles
     bundles.py                  Generated files/manifest, encrypted database storage
+    controller.py               Supervised snapshot delivery and boot-bound observations
     auth.py, views.py           Sessions, management roles and server-rendered routes
     templates/, static/         Approved visual design, plain CSS, SVG assets
     tests.py                    Database/workflow/security/config inspection tests
@@ -159,12 +159,14 @@ daemon/
     config.py                   Strict desired-state/environment validation
     pki.py                      Certificate, key and CRL validation
     supervisor.py               Process lifecycle, restart backoff, reconciliation
-    openvpn.py                  Typed config rendering and management sockets
-    state.py                    Atomic local snapshots and revision tracking
+    openvpn.py                  Restricted grammar and temporary materialization
+    bundles.py                  Complete bundle/manifest validation
+    state.py                    Atomic private temporary-file writes
     network.py                  Instance-scoped firewall and routing rules
   tests/                        Daemon unit and process-lifecycle tests
   Dockerfile, .dockerignore
-docs/api/                       Implemented daemon v1 contract and desired JSON schema
+docs/api/                       Implemented daemon v2 contract; retired v1 reference
+dockers/tests/                  Full Apache/controller/daemon/OpenVPN pipeline
 webapp/tests/ and daemon/tests/  Component container acceptance scenarios
 ```
 
@@ -181,7 +183,7 @@ explicit dependencies rather than a generic repository/framework abstraction.
 | --- | --- | --- |
 | M0: plan and scaffold | Component folders, Compose design, sourced technology comparison | This planning deliverable; Compose configurations parse |
 | M1: foundations and contract | Confirm webapp language and Nginx/Apache choice; pin runtimes/images/dependencies; Python daemon package and application skeletons; Dockerfiles and webserver lifecycle; TLS provisioning/bootstrap command; API schema; DB adapters/migrations; admin login/session/RBAC; healthchecks | Both database modes start on Linux; migrations run; login and permissions work; missing/incorrect TLS identities are rejected; either webserver or webapp failure shuts down its companion cleanly |
-| M2: one working VPN instance | Typed configuration; foreground child process supervision; Unix management socket; firewall/NAT; start/stop; restart backoff; durable local state | A real client connects and reaches only allowed destinations; forced OpenVPN failure recovers; stop stays stopped; container shutdown leaves no orphan processes |
+| M2: one working VPN instance | Typed configuration; foreground child process supervision; Unix management socket; firewall/NAT; start/stop; restart backoff; database-owned desired state and temporary daemon files | A real client connects and reaches only allowed destinations; forced OpenVPN failure recovers; stop stays stopped; container shutdown leaves no orphan processes |
 | M3: web-to-daemon lifecycle | Instance CRUD, settings validation, revisioned API, pending change delivery, status display, restart requests, multiple instances | UI creates and controls two isolated instances; retries are idempotent; stale updates and overlapping ports/subnets are rejected; one instance's failure does not stop another |
 | M4: VPN users, groups, and PKI | Membership/grant rules; per-instance CA and device certificates; profile download; CRL distribution; session disconnection; audit events | Authorized device connects; wrong-instance/revoked/disabled credentials fail; removing the final grant revokes and disconnects affected devices; pending revocations remain visible until applied |
 | M5: reliability and data operations | Failed-change rollback; network/DB outages; backup/restore; SQLite-to-MySQL transfer; certificate/CRL and control-certificate rotation; resource/log limits | Crash/retry/restore scenarios pass; no stale configuration or revoked access is silently restored; both database suites pass; VPNs survive a webapp outage while local trust material remains valid |
@@ -193,30 +195,20 @@ M6 is the first deployment-ready release. Early milestones are development
 builds, not an invitation to expose an unfinished management service publicly.
 Do not assign calendar estimates before the first Linux networking spike in M2.
 
-Daemon progress: v1 API, healthcheck, durable state, multiple-process supervisor,
-typed rendering, firewall/NAT, crash recovery, and CRL replacement are implemented.
-Real OpenVPN/client traffic tests passed on Docker Desktop's Linux Engine, including
-allowed/denied destinations and control-network isolation. This completes daemon
-portions of M1–M3 and part of M4, not the webapp, database, PKI issuance, or complete
-milestones. Failed replacements retry without automatic rollback. See
-[daemon verification](daemon.md) for reproducible checks and current limitations.
+Implemented progress: authenticated v2 snapshots, database-owned bundles and
+retries/tombstones, boot/session fencing, temporary daemon storage, supervision,
+firewall/NAT and PKI/grant/revocation workflows. Real pipeline tests create two
+VPNs through Apache forms, connect with generated client profiles, check allowed
+and denied traffic, stable retries, controller outage, empty restart/redelivery,
+revocation across resync, stop/retire persistence and graceful shutdown. Component
+suites also cover crash recovery, isolation, strict input, roles and both DB modes.
 
-Webapp progress: Apache/mod_wsgi and Django UI, first-admin bootstrap, roles,
-SQLite/MySQL migrations, VPN users/groups/grants, device profiles/revocation,
-encrypted PKI/file bundles and audit history are implemented. Eleven workflow
-tests pass on each database; restricted Apache HTTPS/health/forms/download/restart
-checks pass. Per user request, daemon delivery/testing is deferred and generated
-configuration files are inspected instead. Full M3/M4 VPN interoperability and
-M5/M6 release acceptance remain outstanding.
-
-Next daemon architecture target (user-selected, not implemented): the webapp
-generates complete per-instance configuration/file bundles, with all persistent
-application data in the webapp database. The daemon validates/applies pushed
-bundles using temporary storage and is repopulated by the controller after restart.
-This supersedes durable daemon-local state as the long-term M2/M3 design; current
-source and tests still implement local snapshots. Include bundle/API migration
-and webapp delivery in M3, and database-only recovery, outage/resynchronization and
-revocation-safe restore tests in M5. See the [detailed future targets](daemon.md#future-implementation-targets-database-owned-instance-bundles).
+This completes substantial M1-M4 functionality and selected M5 outage/recovery
+checks. M1 release pins/control bootstrap, M4 exhaustive wrong-instance/disabled
+client acceptance, M5 automatic certificate renewal/rollback/restore/transfer/load,
+and M6 standalone Linux-host/release review remain outstanding. A stale restored
+DB after both components restart cannot be detected by the stateless daemon;
+[explicit recovery rules](api/daemon-v2.md#restart-and-backup-recovery) apply.
 
 ## Decisions to validate during implementation
 
@@ -232,5 +224,5 @@ control-network isolation are verified. Ports outside the published range requir
 an operator Compose change, not a daemon Docker API integration.
 
 Keep recommended choices revisable until M1; record any change and its rationale
-in the affected project document. Begin implementation with M1, then prove a real
-VPN connection before adding the full management UI.
+in the affected project document. Continue with the remaining milestone acceptance
+work; actual UI-to-VPN connectivity is now implemented and tested.

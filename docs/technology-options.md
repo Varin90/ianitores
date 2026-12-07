@@ -108,8 +108,9 @@ Use explicit request validation; Python type hints do not validate incoming JSON
 [Python TLS](https://docs.python.org/3/library/ssl.html).
 
 Require control-client certificates and check the authorized client identity.
-Persist changes before acknowledging them, including when a caller disconnects.
-Serialize state writes and move blocking filesystem work off the event loop.
+The implemented v2 design persists desired work in the webapp database before
+delivery. Daemon ACKs are atomic but temporary and bound to a boot/session;
+serialize snapshot acceptance with reconciliation. See the v2 API contract.
 Use `cryptography` for certificate/CRL inspection and verification where the daemon
 must reject missing, expired, or invalid trust material before starting OpenVPN.
 Parsing a certificate or CRL is not itself signature verification.
