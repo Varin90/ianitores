@@ -212,6 +212,12 @@ DB after both components restart cannot be detected by the stateless daemon;
 
 ## Decisions to validate during implementation
 
+New planned work: [database-owned credentials and daemon enrollment](credential-bootstrap-plan.md).
+The requested target is first-start generation, encrypted DB credential storage
+and automatic credential deployment to registered daemons. The proposed design
+retains an external webapp unlock secret and scoped daemon enrollment inputs.
+It is a planning document; current file-based provisioning remains implemented.
+
 The plan assumes a Linux Docker Engine target and local administrator accounts.
 Windows can host development tools, but Linux networking is the acceptance target.
 Confirm client versions, target CPU architectures, subnet allocation, split-tunnel
