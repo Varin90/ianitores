@@ -1,0 +1,12 @@
+{% extends 'control/base.html' %}{% load static %}{% block title %}Sign in{% endblock %}{% block content %}
+<section class="panel login-panel">
+<img class="login-logo" src="{% static 'doorway.svg' %}" alt="Ianitores" width="64" height="64">
+<p class="eyebrow">YOUR NETWORK, IN VIEW</p>
+<h1>Welcome back.</h1>
+<p class="muted">Sign in to manage your OpenVPN instances.</p>
+<form method="post">
+{% csrf_token %}{{ form.as_p }}<button class="primary" type="submit">Sign in</button>
+</form>
+<p class="muted small">First setup? Create an administrator with the container’s bootstrap-admin command.</p>
+</section>
+{% endblock %}

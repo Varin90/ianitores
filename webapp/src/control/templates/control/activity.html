@@ -1,0 +1,45 @@
+{% extends 'control/base.html' %}{% block title %}Activity{% endblock %}{% block content %}
+<div class="page-heading">
+<div>
+<h1>Activity</h1>
+<p class="muted">Administrative actions and configuration changes, without private file contents.</p>
+</div>
+</div>
+<section class="panel">
+<div class="table-scroll">
+<table>
+<thead>
+<tr>
+<th>Time (UTC)</th>
+<th>Actor</th>
+<th>Action</th>
+<th>Target</th>
+</tr>
+</thead>
+<tbody>
+{% for event in page %}
+<tr>
+<td>{{ event.created_at|date:'d M Y H:i' }}</td>
+<td>{{ event.actor_name }}</td>
+<td>{{ event.action }}</td>
+<td>{{ event.target }}</td>
+</tr>
+{% empty %}
+<tr>
+<td colspan="4">No activity recorded.</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+<nav class="pagination" aria-label="Activity pages">
+{% if page.has_previous %}
+<a href="?page={{ page.previous_page_number }}">← Previous</a>
+{% endif %}
+<span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+{% if page.has_next %}
+<a href="?page={{ page.next_page_number }}">Next →</a>
+{% endif %}
+</nav>
+</section>
+{% endblock %}

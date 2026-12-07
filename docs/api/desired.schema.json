@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ianitores:daemon:v1:desired",
+  "title": "Ianitores daemon v1 desired state",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["revision", "desired_state"],
+  "properties": {
+    "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+    "desired_state": {"enum": ["running", "stopped", "deleted"]},
+    "restart_id": {"type": "string", "format": "uuid"},
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["port", "subnet", "allowed_destinations", "dns_servers", "max_clients", "keepalive", "pki"],
+      "properties": {
+        "port": {"type": "integer", "minimum": 1024, "maximum": 65535},
+        "subnet": {"type": "string", "maxLength": 18},
+        "allowed_destinations": {"type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 18}},
+        "dns_servers": {"type": "array", "maxItems": 4, "items": {"type": "string", "format": "ipv4"}},
+        "max_clients": {"type": "integer", "minimum": 1, "maximum": 1024},
+        "keepalive": {
+          "type": "object", "additionalProperties": false, "required": ["interval", "timeout"],
+          "properties": {
+            "interval": {"type": "integer", "minimum": 5, "maximum": 120},
+            "timeout": {"type": "integer", "minimum": 15, "maximum": 600}
+          }
+        },
+        "pki": {
+          "type": "object", "additionalProperties": false,
+          "required": ["ca_cert", "server_cert", "server_key", "crl"],
+          "properties": {
+            "ca_cert": {"$ref": "#/$defs/pem"}, "server_cert": {"$ref": "#/$defs/pem"},
+            "server_key": {"$ref": "#/$defs/pem"}, "crl": {"$ref": "#/$defs/pem"}
+          }
+        }
+      }
+    }
+  },
+  "if": {"properties": {"desired_state": {"const": "deleted"}}},
+  "then": {"not": {"anyOf": [{"required": ["config"]}, {"required": ["restart_id"]}]}},
+  "else": {"required": ["config"]},
+  "$defs": {"pem": {"type": "string", "minLength": 1, "maxLength": 65536}}
+}

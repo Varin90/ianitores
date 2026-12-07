@@ -1,0 +1,55 @@
+# Optional MySQL mode. Merge with compose.yaml; see ../docs/deployment.md.
+services:
+  webapp:
+    environment:
+      IANITORES_DB_DRIVER: mysql
+      IANITORES_MYSQL_HOST: mysql:3306
+      IANITORES_MYSQL_DATABASE: ianitores
+      IANITORES_MYSQL_USER: ianitores
+      IANITORES_MYSQL_PASSWORD_FILE: /run/secrets/mysql_app_password
+    secrets:
+      - mysql_app_password
+    networks:
+      database: {}
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  mysql:
+    # Development baseline, not a release pin. Pin a tested patch + digest in M1.
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ianitores
+      MYSQL_USER: ianitores
+      MYSQL_PASSWORD_FILE: /run/secrets/mysql_app_password
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql_root_password
+    volumes:
+      - mysql_data:/var/lib/mysql
+    secrets:
+      - mysql_app_password
+      - mysql_root_password
+    networks:
+      database: {}
+    # Check that the actual application user and schema are ready.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'MYSQL_PWD="$$(cat /run/secrets/mysql_app_password)" mysql --host=127.0.0.1 --user=ianitores --database=ianitores --execute="SELECT 1" --silent >/dev/null'
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 12
+
+networks:
+  database:
+    internal: true
+
+volumes:
+  mysql_data: {}
+
+secrets:
+  mysql_app_password:
+    file: ../agents_files/runtime/secrets/mysql-app-password
+  mysql_root_password:
+    file: ../agents_files/runtime/secrets/mysql-root-password

@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ianitores-daemon"
+version = "0.1.0"
+description = "Private API and OpenVPN process supervisor for Ianitores"
+requires-python = ">=3.12"
+dependencies = ["aiohttp>=3.13.3,<4", "cryptography>=46.0.5,<47"]
+
+[project.scripts]
+ianitores-daemon = "ianitores_daemon.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

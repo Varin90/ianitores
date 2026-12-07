@@ -1,0 +1,185 @@
+"""Transactions own mutations, bundle revisions, authorization effects and audit."""
+
+import ipaddress
+import uuid
+
+from cryptography import x509
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.utils import timezone
+
+from . import bundles, pki
+from .crypto import decrypt, encrypt
+from .forms import validate_configuration
+from .models import AuditEvent, ControlLock, DeviceCertificate, Instance, VPNUser
+
+
+def lock():
+    ControlLock.objects.select_for_update().get(pk=1)
+
+
+def audit(actor, action, target):
+    AuditEvent.objects.create(actor=actor, actor_name=actor.username, action=action, target=str(target)[:160])
+
+
+def check_reservations(instance):
+    config = instance.configuration
+    validate_configuration(config)
+    active = Instance.objects.exclude(desired_state="deleted").exclude(pk=instance.pk)
+    if active.count() >= 16:
+        raise ValidationError("At most 16 active instances are supported.")
+    subnet = ipaddress.IPv4Network(config["subnet"])
+    for other in active:
+        net = ipaddress.IPv4Network(other.configuration["subnet"])
+        if config["port"] == other.port or subnet.overlaps(net) or str(instance.id).replace("-", "")[:12] == str(other.id).replace("-", "")[:12]:
+            raise ValidationError("Port, interface or VPN subnet is already reserved.")
+        if any(ipaddress.IPv4Network(n).overlaps(net) for n in config["allowed_destinations"]) or any(ipaddress.IPv4Network(n).overlaps(subnet) for n in other.configuration["allowed_destinations"]):
+            raise ValidationError("An approved destination overlaps another VPN instance.")
+    if Instance.objects.filter(name=instance.name).exclude(pk=instance.pk).exists():
+        raise ValidationError("An instance with this name already exists.")
+
+
+def save_revision(instance, renew_crl=False):
+    material = decrypt(instance.encrypted_pki)
+    if renew_crl:
+        revoked = instance.devices.filter(revoked_at__isnull=False).values_list("serial", "revoked_at")
+        material["crl"], instance.crl_expires = pki.crl(material, revoked, instance.revision)
+        instance.encrypted_pki = encrypt(material)
+    instance.save()
+    bundles.generate(instance, material)
+
+
+@transaction.atomic
+def save_instance(actor, data, instance_id=None):
+    lock()
+    instance = Instance.objects.get(pk=instance_id) if instance_id else Instance()
+    if instance.desired_state == "deleted":
+        raise ValidationError("Retired instances cannot be edited.")
+    instance.name, instance.description, instance.endpoint = data["name"], data["description"], data["endpoint"]
+    instance.configuration, instance.port = data["configuration"], data["configuration"]["port"]
+    check_reservations(instance)
+    if instance_id:
+        instance.revision += 1
+    else:
+        material = pki.create(instance.id)
+        material["crl"], instance.crl_expires = pki.crl(material, [], 1)
+        instance.encrypted_pki = encrypt(material)
+        instance.certificate_expires = x509.load_pem_x509_certificate(material["server_cert"].encode()).not_valid_after_utc
+    save_revision(instance)
+    audit(actor, "instance.updated" if instance_id else "instance.created", instance.name)
+    return instance
+
+
+@transaction.atomic
+def instance_action(actor, instance_id, action):
+    lock()
+    instance = Instance.objects.get(pk=instance_id)
+    if instance.desired_state == "deleted":
+        raise ValidationError("Instance is already retired.")
+    if action not in ("start", "stop", "restart", "retire", "renew-crl"):
+        raise ValidationError("Unsupported action.")
+    instance.revision += 1
+    if action in ("start", "restart") and min(instance.certificate_expires, instance.crl_expires) <= timezone.now():
+        raise ValidationError("Renew expired trust material before requesting a start or restart.")
+    if action == "start":
+        instance.desired_state = "running"
+    elif action == "stop":
+        instance.desired_state = "stopped"
+    elif action == "restart":
+        if instance.desired_state != "running":
+            raise ValidationError("Request a start before a restart.")
+        instance.restart_id = uuid.uuid4()
+    elif action == "retire":
+        instance.desired_state = "deleted"
+        instance.port = None
+        instance.devices.filter(revoked_at__isnull=True).update(revoked_at=timezone.now())
+    save_revision(instance, renew_crl=action == "renew-crl")
+    audit(actor, "instance." + action, instance.name)
+    return instance
+
+
+def has_grant(user, instance):
+    return user.enabled and instance.desired_state != "deleted" and user.vpn_groups.filter(instances=instance).exists()
+
+
+def revoke_lost_grants():
+    affected = set()
+    for device in DeviceCertificate.objects.filter(revoked_at__isnull=True).select_related("user", "instance"):
+        if not has_grant(device.user, device.instance):
+            device.revoked_at = timezone.now()
+            device.save(update_fields=["revoked_at"])
+            affected.add(device.instance_id)
+    for ident in affected:
+        instance = Instance.objects.get(pk=ident)
+        instance.revision += 1
+        save_revision(instance, renew_crl=True)
+
+
+@transaction.atomic
+def save_membership_form(actor, form, kind):
+    lock()
+    value = form.save()
+    revoke_lost_grants()
+    audit(actor, kind + ".saved", value.name)
+    return value
+
+
+@transaction.atomic
+def issue_profile(actor, instance_id, user, label):
+    lock()
+    instance = Instance.objects.get(pk=instance_id)
+    user = VPNUser.objects.get(pk=user.pk)
+    if not has_grant(user, instance):
+        raise ValidationError("This enabled VPN user needs a group grant for this instance.")
+    if min(instance.certificate_expires, instance.crl_expires) <= timezone.now():
+        raise ValidationError("Instance trust material must be renewed before issuing profiles.")
+    device = DeviceCertificate(instance=instance, user=user, label=label)
+    material = decrypt(instance.encrypted_pki)
+    ca, key = pki.load(material)
+    cert, client_key = pki.issue(ca, key, "device-" + str(device.id))
+    device.serial, device.certificate, device.expires_at = format(cert.serial_number, "x"), pki.pem(cert), cert.not_valid_after_utc
+    device.save()
+    config = ["client", "dev tun", "proto udp4", f"remote {instance.endpoint} {instance.configuration['port']}",
+              "resolv-retry infinite", "nobind", "persist-key", "persist-tun", "remote-cert-tls server",
+              f"verify-x509-name server-{instance.id} name", "tls-version-min 1.2", "auth-nocache", "allow-compression no",
+              "data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305", "verb 3"]
+    for name, content in (("ca", material["ca_cert"]), ("cert", pki.pem(cert)), ("key", pki.private(client_key))):
+        config.extend([f"<{name}>", content.strip(), f"</{name}>"])
+    audit(actor, "device.issued", device.id)
+    return device, "\n".join(config) + "\n"
+
+
+@transaction.atomic
+def revoke_device(actor, device_id):
+    lock()
+    device = DeviceCertificate.objects.select_related("instance").get(pk=device_id)
+    if device.revoked_at is None:
+        device.revoked_at = timezone.now()
+        device.save(update_fields=["revoked_at"])
+        instance = device.instance
+        instance.revision += 1
+        save_revision(instance, renew_crl=True)
+        audit(actor, "device.revoked", device.id)
+
+
+@transaction.atomic
+def save_account(actor, data, account_id=None):
+    lock()
+    User = get_user_model()
+    account = User.objects.get(pk=account_id) if account_id else User()
+    if account_id == actor.pk and (not data["enabled"] or data["role"] != "admin"):
+        raise ValidationError("You cannot disable or demote your own administrator account.")
+    account.username, account.is_active = data["username"], data["enabled"]
+    account.is_superuser = data["role"] == "admin"
+    account.is_staff = account.is_superuser
+    if data["password"]:
+        account.set_password(data["password"])
+    account.save()
+    account.groups.clear()
+    if not account.is_superuser:
+        group, _ = Group.objects.get_or_create(name="Operators" if data["role"] == "operator" else "Viewers")
+        account.groups.add(group)
+    audit(actor, "account.saved", account.username)
+    return account

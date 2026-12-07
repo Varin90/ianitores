@@ -1,0 +1,92 @@
+import argparse
+import asyncio
+import fcntl
+import logging
+import os
+from pathlib import Path
+import re
+import signal
+import sys
+
+import aiohttp
+from aiohttp import web
+
+from .api import application, health_application, tls_context
+from .config import Settings
+from .network import Network
+from .supervisor import Supervisor
+
+
+async def healthcheck():
+    runtime = Path(os.getenv("IANITORES_RUNTIME_DIR", "/run/ianitores"))
+    try:
+        async with aiohttp.ClientSession(connector=aiohttp.UnixConnector(path=str(runtime / "health.sock")),
+                                         timeout=aiohttp.ClientTimeout(total=3)) as client:
+            async with client.get("http://localhost/health") as response:
+                return 0 if response.status == 200 and (await response.json()).get("ready") is True else 1
+    except Exception:
+        return 1
+
+
+async def serve():
+    os.umask(0o077)
+    settings = Settings.environment()
+    if any(not re.fullmatch(r"/[A-Za-z0-9_./-]+", str(p)) for p in (settings.state, settings.runtime)):
+        raise ValueError("State and runtime paths must use absolute, simple Unix paths")
+    settings.state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    settings.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(settings.runtime, 0o700)
+    # One writer/supervisor per data directory; lock survives atomic snapshots.
+    with (settings.state / "daemon.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        context = tls_context(settings)
+        network = Network()
+        await network.discover()
+        supervisor = Supervisor(settings, network)
+        api = web.AppRunner(application(supervisor), access_log=None, shutdown_timeout=20,
+                            keepalive_timeout=10, max_line_size=4096, max_field_size=4096)
+        health = web.AppRunner(health_application(supervisor), access_log=None)
+        stopped = asyncio.Event()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            asyncio.get_running_loop().add_signal_handler(sig, stopped.set)
+        waiter = None
+        try:
+            await api.setup()
+            await health.setup()
+            sock = settings.runtime / "health.sock"
+            sock.unlink(missing_ok=True)
+            await web.UnixSite(health, str(sock)).start()
+            os.chmod(sock, 0o600)
+            await web.TCPSite(api, settings.host, settings.port, ssl_context=context, backlog=64).start()
+            supervisor.task = asyncio.create_task(supervisor.run())
+            waiter = asyncio.create_task(stopped.wait())
+            logging.info("daemon ready api_version=1")
+            await asyncio.wait((waiter, supervisor.task), return_when=asyncio.FIRST_COMPLETED)
+            if supervisor.task.done():
+                await supervisor.task
+                raise RuntimeError("Supervisor stopped unexpectedly")
+        finally:
+            if waiter:
+                waiter.cancel()
+            await api.cleanup()
+            await health.cleanup()
+            await supervisor.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Ianitores OpenVPN daemon")
+    parser.add_argument("command", choices=("serve", "healthcheck"), nargs="?", default="serve")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if args.command == "healthcheck":
+        sys.exit(asyncio.run(healthcheck()))
+    try:
+        asyncio.run(serve())
+    except Exception:
+        # Exceptions from crypto/file libraries can include sensitive input.
+        logging.error("Daemon startup or supervision failed; check configuration, permissions and runtime prerequisites")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

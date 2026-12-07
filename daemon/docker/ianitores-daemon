@@ -1,0 +1,4 @@
+#!/usr/bin/python3
+from ianitores_daemon.__main__ import main
+
+main()

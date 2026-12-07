@@ -1,0 +1,117 @@
+"""Private mTLS API and root-only Unix readiness socket."""
+
+import asyncio
+import json
+import ssl
+import time
+
+from aiohttp import web
+
+from . import __version__
+from .config import Conflict, Invalid
+
+
+def strict_json(value):
+    def pairs(items):
+        result = {}
+        for key, val in items:
+            if key in result:
+                raise Invalid("Duplicate JSON field")
+            result[key] = val
+        return result
+    def invalid_constant(value):
+        raise Invalid("Non-finite JSON number")
+    return json.loads(value, object_pairs_hook=pairs, parse_constant=invalid_constant)
+
+
+def tls_context(settings):
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    ctx.load_cert_chain(settings.cert, settings.key)
+    ctx.load_verify_locations(cafile=settings.ca)
+    return ctx
+
+
+def application(supervisor):
+    active = 0
+
+    @web.middleware
+    async def secure(request, handler):
+        nonlocal active
+        transport = request.transport
+        peer = transport.get_extra_info("peercert") if transport else None
+        if not peer or ("DNS", supervisor.settings.client_id) not in peer.get("subjectAltName", ()):
+            return web.json_response({"error": "Client certificate identity rejected"}, status=403)
+        if active >= 32:
+            return web.json_response({"error": "Service busy; retry later"}, status=503)
+        active += 1
+        try:
+            async with asyncio.timeout(15):
+                return await handler(request)
+        except Conflict as exc:
+            return web.json_response({"error": str(exc)}, status=409)
+        except (Invalid, json.JSONDecodeError, UnicodeDecodeError, RecursionError, TypeError, ValueError):
+            return web.json_response({"error": "Invalid request or configuration"}, status=422)
+        except TimeoutError:
+            return web.json_response({"error": "Request deadline exceeded; retry idempotently"}, status=504)
+        except web.HTTPException:
+            raise
+        except Exception:
+            return web.json_response({"error": "Internal service error"}, status=500)
+        finally:
+            active -= 1
+
+    app = web.Application(middlewares=[secure], client_max_size=384 * 1024)
+
+    async def status(request):
+        return web.json_response({"version": __version__, "api_version": 1,
+                                  "instances": [supervisor.status(i) for i in supervisor.desired]})
+
+    async def get(request):
+        value = supervisor.status(request.match_info["id"])
+        if value is None:
+            raise web.HTTPNotFound()
+        return web.json_response(value)
+
+    async def put(request):
+        if request.content_type != "application/json":
+            raise web.HTTPUnsupportedMediaType()
+        body = strict_json(await request.read())
+        if len(pending) >= 16:
+            return web.json_response({"error": "Acceptance queue full; retry later"}, status=503)
+        # Shield durable acceptance from request deadlines/disconnects. Track it
+        # so shutdown waits for any still-running state write before stopping.
+        task = asyncio.create_task(supervisor.accept(request.match_info["id"], body))
+        pending.add(task)
+        def finished(task):
+            pending.discard(task)
+            if not task.cancelled():
+                task.exception()
+        task.add_done_callback(finished)
+        changed = await asyncio.shield(task)
+        return web.json_response(supervisor.status(request.match_info["id"]), status=202 if changed else 200)
+
+    pending = set()
+
+    async def shutdown(app):
+        if pending:
+            await asyncio.gather(*list(pending), return_exceptions=True)
+
+    app.on_shutdown.append(shutdown)
+    app.on_cleanup.append(shutdown)
+    app.router.add_get("/v1/status", status)
+    app.router.add_get("/v1/instances/{id}", get)
+    app.router.add_put("/v1/instances/{id}/desired", put)
+    return app
+
+
+def health_application(supervisor):
+    app = web.Application()
+
+    async def health(request):
+        ready = bool(supervisor.task and not supervisor.task.done() and time.monotonic() - supervisor.last_tick < 120)
+        return web.json_response({"ready": ready}, status=200 if ready else 503)
+
+    app.router.add_get("/health", health)
+    return app

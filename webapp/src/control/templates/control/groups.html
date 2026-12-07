@@ -1,0 +1,48 @@
+{% extends 'control/base.html' %}{% block title %}Groups{% endblock %}{% block content %}
+<div class="page-heading">
+<div>
+<h1>Groups &amp; access</h1>
+<p class="muted">Give VPN users access to the instances they need.</p>
+</div>
+{% if can_manage %}
+<a class="button primary" href="{% url 'group-new' %}">+ Create group</a>
+{% endif %}
+</div>
+<section class="panel">
+<div class="table-scroll">
+<table>
+<thead>
+<tr>
+<th>Group</th>
+<th>Members</th>
+<th>Instance grants</th>
+<th>
+</th>
+</tr>
+</thead>
+<tbody>
+{% for group in groups %}
+<tr>
+<td>{{ group.name }}</td>
+<td>
+{% for member in group.members.all %}{{ member.name }}{% if not forloop.last %}, {% endif %}{% empty %}No members{% endfor %}
+</td>
+<td>
+{% for instance in group.instances.all %}{{ instance.name }}{% if not forloop.last %}, {% endif %}{% empty %}No grants{% endfor %}
+</td>
+<td>
+{% if can_manage %}
+<a href="{% url 'group-edit' group.id %}">Edit</a>
+{% endif %}
+</td>
+</tr>
+{% empty %}
+<tr>
+<td colspan="4">No groups yet. Create a group, add members and grant instances.</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+</section>
+{% endblock %}

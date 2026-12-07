@@ -1,0 +1,53 @@
+{% extends 'control/base.html' %}{% block title %}Administration{% endblock %}{% block content %}
+<div class="page-heading">
+<div>
+<h1>Administration</h1>
+<p class="muted">Management access and deployment information.</p>
+</div>
+<a class="button primary" href="{% url 'account-new' %}">+ Create account</a>
+</div>
+<section class="panel">
+<div class="metrics two">
+<div>
+<span class="eyebrow">DATABASE</span>
+<strong>{{ db_driver|upper }}</strong>
+</div>
+<div>
+<span class="eyebrow">DAEMON DELIVERY</span>
+<strong class="pending">Deferred</strong>
+<small>No daemon requests are sent</small>
+</div>
+</div>
+<h2>Management accounts</h2>
+<div class="table-scroll">
+<table>
+<thead>
+<tr>
+<th>Account</th>
+<th>Role</th>
+<th>Status</th>
+<th>
+</th>
+</tr>
+</thead>
+<tbody>
+{% for account in accounts %}
+<tr>
+<td>{{ account.username }}</td>
+<td>
+{% if account.is_superuser %}Administrator{% else %}{% for group in account.groups.all %}{{ group.name }}{% empty %}Viewer{% endfor %}{% endif %}
+</td>
+<td>
+{% if account.is_active %}Enabled{% else %}Disabled{% endif %}
+</td>
+<td>
+<a href="{% url 'account-edit' account.id %}">Edit</a>
+</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+<p class="muted">TLS, encryption key and database connection settings are supplied at deployment. They cannot be exposed or changed through these forms.</p>
+</section>
+{% endblock %}

@@ -1,0 +1,55 @@
+{% extends 'control/base.html' %}{% block title %}VPN users{% endblock %}{% block content %}
+<div class="page-heading">
+<div>
+<h1>VPN users</h1>
+<p class="muted">People and their device identities. Management accounts are separate.</p>
+</div>
+{% if can_manage %}
+<a class="button primary" href="{% url 'user-new' %}">+ Create VPN user</a>
+{% endif %}
+</div>
+<section class="panel">
+<form class="search" method="get">
+<label for="user-search">Find a VPN user</label>
+<input id="user-search" name="q" value="{{ q }}">
+<button>Search</button>
+</form>
+<div class="table-scroll">
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Email</th>
+<th>Groups</th>
+<th>Status</th>
+<th>
+</th>
+</tr>
+</thead>
+<tbody>
+{% for vpn_user in users %}
+<tr>
+<td>{{ vpn_user.name }}</td>
+<td>{{ vpn_user.email|default:'—' }}</td>
+<td>
+{% for group in vpn_user.vpn_groups.all %}{{ group.name }}{% if not forloop.last %}, {% endif %}{% empty %}No groups{% endfor %}
+</td>
+<td>
+{% if vpn_user.enabled %}Enabled{% else %}Disabled{% endif %}
+</td>
+<td>
+{% if can_manage %}
+<a href="{% url 'user-edit' vpn_user.id %}">Edit</a>
+{% endif %}
+</td>
+</tr>
+{% empty %}
+<tr>
+<td colspan="5">No VPN users yet.</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+</section>
+{% endblock %}

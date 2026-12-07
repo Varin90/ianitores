@@ -1,0 +1,104 @@
+import uuid
+from django.conf import settings
+from django.db import models
+
+
+class ControlLock(models.Model):
+    """One row serializes reservations and security-sensitive configuration writes."""
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1)
+
+
+class Instance(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=80, unique=True)
+    description = models.CharField(max_length=240, blank=True)
+    endpoint = models.CharField(max_length=253)
+    port = models.PositiveIntegerField(unique=True, null=True)
+    configuration = models.JSONField()
+    desired_state = models.CharField(max_length=8, default="stopped", choices=[(s, s) for s in ("running", "stopped", "deleted")])
+    revision = models.PositiveBigIntegerField(default=1)
+    restart_id = models.UUIDField(null=True, blank=True)
+    encrypted_pki = models.BinaryField()
+    certificate_expires = models.DateTimeField()
+    crl_expires = models.DateTimeField()
+    observed_state = models.CharField(max_length=16, default="unknown")
+    applied_revision = models.PositiveBigIntegerField(null=True)
+    observed_at = models.DateTimeField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+    @property
+    def pending(self):
+        return self.applied_revision != self.revision
+
+
+class Bundle(models.Model):
+    instance = models.ForeignKey(Instance, on_delete=models.PROTECT, related_name="bundles")
+    revision = models.PositiveBigIntegerField()
+    manifest = models.JSONField()
+    encrypted_files = models.BinaryField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["instance", "revision"], name="unique_instance_revision")]
+        ordering = ["-revision"]
+
+
+class VPNUser(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=80, unique=True)
+    email = models.EmailField(blank=True)
+    enabled = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class VPNGroup(models.Model):
+    name = models.CharField(max_length=80, unique=True)
+    members = models.ManyToManyField(VPNUser, blank=True, related_name="vpn_groups")
+    instances = models.ManyToManyField(Instance, blank=True, related_name="vpn_groups")
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class DeviceCertificate(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(VPNUser, on_delete=models.PROTECT, related_name="certificates")
+    instance = models.ForeignKey(Instance, on_delete=models.PROTECT, related_name="devices")
+    label = models.CharField(max_length=80)
+    serial = models.CharField(max_length=48, unique=True)
+    certificate = models.TextField()
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class AuditEvent(models.Model):
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
+    actor_name = models.CharField(max_length=150)
+    action = models.CharField(max_length=80)
+    target = models.CharField(max_length=160)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+
+class LoginThrottle(models.Model):
+    fingerprint = models.CharField(max_length=64, primary_key=True)
+    attempts = models.PositiveIntegerField(default=0)
+    window_start = models.DateTimeField()

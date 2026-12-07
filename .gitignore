@@ -1,0 +1,28 @@
+# Local agent instructions, context, scratch files, and development secrets.
+AGENTS.md
+agents_files/
+
+# Local configuration and build output.
+.env
+.env.*
+!.env.example
+bin/
+*.test
+coverage.out
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+
+# Persistent data and private keys must stay outside version control.
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+*.key
+*.p12
+*.pfx
+*.ovpn
+instance-*.zip

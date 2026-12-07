@@ -1,0 +1,44 @@
+{% extends 'control/base.html' %}{% block title %}Overview{% endblock %}{% block content %}
+<div class="page-heading">
+<div>
+<h1>Your network, in view.</h1>
+<p class="muted">Configuration health and outstanding actions.</p>
+</div>
+<a class="button" href="{% url 'instances' %}">Manage instances</a>
+</div>
+<section class="panel">
+<h2>Delivery is deferred</h2>
+<p class="muted">The webapp generates complete instance bundles and stores them in the database. Daemon communication is not enabled. Runtime states and applied revisions remain unknown.</p>
+</section>
+<section class="panel">
+<h2>Instance trust material</h2>
+<div class="table-scroll">
+<table>
+<thead>
+<tr>
+<th>Instance</th>
+<th>Desired state</th>
+<th>Server certificate expires</th>
+<th>CRL expires</th>
+</tr>
+</thead>
+<tbody>
+{% for instance in instances %}
+<tr>
+<td>
+<a href="{% url 'instance' instance.id %}">{{ instance.name }}</a>
+</td>
+<td>{{ instance.desired_state }}</td>
+<td>{{ instance.certificate_expires|date:'d M Y' }}</td>
+<td>{{ instance.crl_expires|date:'d M Y H:i' }} UTC</td>
+</tr>
+{% empty %}
+<tr>
+<td colspan="4">No instances configured yet.</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+</section>
+{% endblock %}

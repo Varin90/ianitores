@@ -1,0 +1,13 @@
+{% extends 'control/base.html' %}{% block title %}{{ title }}{% endblock %}{% block content %}
+<section class="panel form-panel">
+<h1>{{ title }}</h1>
+<p class="muted">{{ description }}</p>
+<form method="post">
+{% csrf_token %}
+<div class="actions">
+<button class="primary" type="submit">{{ button }}</button>
+<a class="button" href="{% url 'instances' %}">Cancel</a>
+</div>
+</form>
+</section>
+{% endblock %}

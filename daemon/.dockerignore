@@ -1,0 +1,6 @@
+*
+!src/
+!src/**
+!docker/
+!docker/ianitores-daemon
+**/__pycache__/

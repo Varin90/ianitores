@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1000" viewBox="0 0 1440 1000" font-size="14" role="img" aria-labelledby="title description">
+  <title id="title">Ianitores management interface design preview</title>
+  <desc id="description">Dark OpenVPN management dashboard inspired by design_example.png. A left navigation rail, status pills, instance list and selected instance detail panel. All values are illustrative; this is a static design mockup.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1"><stop stop-color="#191b18"/><stop offset="1" stop-color="#0e100f"/></linearGradient>
+    <linearGradient id="panel" x2="0" y2="1"><stop stop-color="#252824"/><stop offset="1" stop-color="#1d201d"/></linearGradient>
+    <style>
+      text { font-family: Inter, 'Segoe UI', sans-serif; fill: #f2f4ee; }
+      .muted { fill: #a7afa4; }
+      .small { font-size: 12px; }
+      .tiny { font-size: 10px; letter-spacing: 1px; }
+      .heading { font-size: 20px; font-weight: 600; }
+      .label { font-size: 11px; fill: #a7afa4; letter-spacing: 1.4px; }
+      .lime { fill: #e3f59a; }
+      .green { fill: #a4e9b3; }
+      .amber { fill: #f4c578; }
+      .dark { fill: #172010; }
+      .mono { font-family: Consolas, monospace; font-size: 13px; }
+      .line { stroke: #383d35; stroke-width: 1; }
+      .icon { stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+    <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+    <symbol id="server" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.1M7 17.5h.1M12 6.5h5M12 17.5h5"/></symbol>
+    <symbol id="user" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></symbol>
+    <symbol id="group" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M2 21v-2a7 7 0 0 1 14 0v2M17 5a3 3 0 0 1 0 6M22 21v-2a7 7 0 0 0-4-6"/></symbol>
+    <symbol id="activity" viewBox="0 0 24 24"><path d="M4 3v18h17M8 16l4-6 4 3 5-7"/></symbol>
+    <symbol id="settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></symbol>
+  </defs>
+
+  <rect width="1440" height="1000" fill="url(#background)"/>
+  <rect x="18" y="20" width="88" height="960" rx="36" fill="#242723"/>
+  <g aria-label="Ghostly Roman doorway" fill="#e3f59a">
+    <path d="M42 84V63a20 20 0 0 1 40 0v21l-7-4-7 5-6-4-6 4-7-5z"/>
+    <path d="M50 78V63a12 12 0 0 1 24 0v15l-6 4-6-4-6 4z" fill="#242723"/>
+    <path d="M39 62h12v4H39zM73 62h12v4H73z"/>
+    <rect x="56" y="61" width="4" height="7" rx="2"/>
+    <rect x="64" y="61" width="4" height="7" rx="2"/>
+  </g>
+  <path d="M38 113h48" class="line"/>
+  <g color="#a7afa4" class="icon"><use href="#grid" x="50" y="146" width="24" height="24"/></g>
+  <text x="62" y="191" text-anchor="middle" class="tiny muted">OVERVIEW</text>
+  <rect x="32" y="218" width="60" height="60" rx="24" fill="#f2f4ee"/>
+  <g color="#172010" class="icon"><use href="#server" x="50" y="236" width="24" height="24"/></g>
+  <text x="62" y="297" text-anchor="middle" class="tiny">INSTANCES</text>
+  <g color="#a7afa4" class="icon"><use href="#user" x="50" y="342" width="24" height="24"/></g>
+  <text x="62" y="387" text-anchor="middle" class="tiny muted">USERS</text>
+  <g color="#a7afa4" class="icon"><use href="#group" x="50" y="432" width="24" height="24"/></g>
+  <text x="62" y="477" text-anchor="middle" class="tiny muted">GROUPS</text>
+  <g color="#a7afa4" class="icon"><use href="#activity" x="50" y="522" width="24" height="24"/></g>
+  <text x="62" y="567" text-anchor="middle" class="tiny muted">ACTIVITY</text>
+  <g color="#a7afa4" class="icon"><use href="#settings" x="50" y="858" width="24" height="24"/></g>
+  <text x="62" y="903" text-anchor="middle" class="tiny muted">ADMIN</text>
+  <path d="M38 930h48" class="line"/>
+  <text x="62" y="958" text-anchor="middle" class="tiny lime">IANITORES</text>
+
+  <rect x="144" y="32" width="174" height="46" rx="23" fill="#292d27"/>
+  <circle cx="166" cy="55" r="4" fill="#a4e9b3"/>
+  <text x="181" y="60"><tspan class="muted">Running </tspan><tspan font-weight="600">3 / 4</tspan></text>
+  <rect x="330" y="32" width="144" height="46" rx="23" fill="#292d27"/>
+  <text x="352" y="60"><tspan class="muted">VPN users </tspan><tspan font-weight="600">48</tspan></text>
+  <rect x="486" y="32" width="128" height="46" rx="23" fill="#292d27"/>
+  <text x="508" y="60"><tspan class="muted">Groups </tspan><tspan font-weight="600">6</tspan></text>
+  <rect x="626" y="32" width="172" height="46" rx="23" fill="#362f23"/>
+  <circle cx="648" cy="55" r="4" fill="#f4c578"/>
+  <text x="662" y="60" class="amber">1 pending change</text>
+  <rect x="950" y="32" width="260" height="46" rx="23" fill="#252824"/>
+  <circle cx="975" cy="53" r="7" stroke="#a7afa4" fill="none"/><path d="M980 59l5 5" stroke="#a7afa4"/>
+  <text x="997" y="60" class="muted">Find an instance or user</text>
+  <path d="M1233 36v38" class="line"/>
+  <circle cx="1272" cy="55" r="23" fill="#3e482c"/><text x="1272" y="60" text-anchor="middle" class="lime">AD</text>
+  <text x="1308" y="51">Admin</text><text x="1308" y="70" class="small muted">Administrator</text>
+
+  <text x="144" y="151" font-size="36" font-weight="600">OpenVPN instances</text>
+  <text x="145" y="181" class="muted">Manage your network. See what is running and what needs attention.</text>
+  <rect x="1220" y="126" width="188" height="48" rx="24" fill="#e3f59a"/>
+  <text x="1242" y="157" font-size="22" class="dark">+</text><text x="1266" y="156" font-weight="600" class="dark">Create instance</text>
+
+  <rect x="144" y="222" width="608" height="52" rx="26" fill="#242723"/>
+  <rect x="150" y="228" width="104" height="40" rx="20" fill="#3c4138"/>
+  <text x="170" y="253">All</text><rect x="204" y="237" width="29" height="23" rx="11" fill="#f2f4ee"/><text x="218" y="253" text-anchor="middle" class="small dark">4</text>
+  <text x="280" y="253" class="muted">Running</text><text x="352" y="253">3</text>
+  <text x="398" y="253" class="muted">Stopped</text><text x="473" y="253">1</text>
+  <text x="520" y="253" class="muted">Pending changes</text><text x="672" y="253" class="amber">1</text>
+  <circle cx="1192" cy="247" r="4" fill="#a4e9b3"/><text x="1205" y="252" class="small green">Daemon connected</text>
+  <text x="1408" y="278" text-anchor="end" class="small muted">Last checked 3 seconds ago</text>
+
+  <rect x="144" y="308" width="394" height="514" rx="28" fill="url(#panel)"/>
+  <text x="170" y="346" class="label">YOUR INSTANCES</text><text x="511" y="346" text-anchor="end" class="small muted">4 total</text>
+  <rect x="158" y="365" width="366" height="104" rx="20" fill="#343c2c" stroke="#617343"/>
+  <rect x="158" y="386" width="3" height="62" rx="1.5" fill="#e3f59a"/>
+  <circle cx="187" cy="395" r="4" fill="#a4e9b3"/>
+  <text x="202" y="400" font-weight="600" font-size="17">Office Europe</text>
+  <text x="181" y="428" class="small muted">UDP 1194</text><text x="279" y="428" class="small muted">10.88.0.0/24</text>
+  <text x="181" y="451" class="small green">Running</text><text x="502" y="451" text-anchor="end" class="small muted">Up to date</text>
+  <circle cx="187" cy="503" r="4" fill="#a4e9b3"/>
+  <text x="202" y="508" font-weight="600" font-size="17">Office Asia Pacific</text>
+  <text x="181" y="536" class="small muted">UDP 1195</text><text x="279" y="536" class="small muted">10.89.0.0/24</text>
+  <text x="181" y="560" class="small green">Running</text><text x="502" y="560" text-anchor="end" class="small muted">Up to date</text>
+  <path d="M178 579h326" class="line"/>
+  <circle cx="187" cy="612" r="4" fill="#f4c578"/>
+  <text x="202" y="617" font-weight="600" font-size="17">Branch network</text>
+  <text x="181" y="645" class="small muted">UDP 1196</text><text x="279" y="645" class="small muted">10.90.0.0/24</text>
+  <text x="181" y="669" class="small green">Running</text><text x="502" y="669" text-anchor="end" class="small amber">Update pending</text>
+  <path d="M178 688h326" class="line"/>
+  <circle cx="187" cy="721" r="4" fill="#a7afa4"/>
+  <text x="202" y="726" font-weight="600" font-size="17">Build environment</text>
+  <text x="181" y="754" class="small muted">UDP 1197</text><text x="279" y="754" class="small muted">10.91.0.0/24</text>
+  <text x="181" y="778" class="small muted">Stopped</text><text x="502" y="778" text-anchor="end" class="small muted">As requested</text>
+
+  <rect x="558" y="308" width="850" height="514" rx="28" fill="url(#panel)"/>
+  <rect x="586" y="336" width="46" height="46" rx="15" fill="#363d2d"/>
+  <g color="#e3f59a" class="icon"><use href="#server" x="597" y="347" width="24" height="24"/></g>
+  <text x="648" y="355" class="heading">Office Europe</text>
+  <text x="648" y="378" class="small muted">Production VPN · UDP 1194</text>
+  <rect x="1186" y="337" width="88" height="38" rx="19" fill="#343931" stroke="#4b5345"/>
+  <text x="1230" y="361" text-anchor="middle">Restart</text>
+  <rect x="1286" y="337" width="94" height="38" rx="19" fill="#343931" stroke="#4b5345"/>
+  <text x="1333" y="361" text-anchor="middle">Stop</text>
+  <text x="586" y="423" class="lime">Status</text><text x="671" y="423" class="muted">Configuration</text>
+  <text x="822" y="423" class="muted">Access</text><text x="912" y="423" class="muted">Certificates</text>
+  <path d="M586 439h794" class="line"/><path d="M586 439h43" stroke="#e3f59a" stroke-width="2"/>
+
+  <rect x="586" y="461" width="244" height="93" rx="18" fill="#2b3028"/>
+  <text x="606" y="488" class="label">OBSERVED STATE</text><circle cx="611" cy="518" r="5" fill="#a4e9b3"/>
+  <text x="627" y="525" font-size="24" class="green">Running</text>
+  <rect x="842" y="461" width="244" height="93" rx="18" fill="#2b3028"/>
+  <text x="862" y="488" class="label">DESIRED STATE</text><text x="862" y="525" font-size="24">Running</text>
+  <rect x="1098" y="461" width="282" height="93" rx="18" fill="#2b3028"/>
+  <text x="1118" y="488" class="label">CONFIGURATION DELIVERY</text><text x="1118" y="525" font-size="24" class="lime">Up to date</text>
+
+  <text x="586" y="596" class="label">CONFIGURATION BUNDLE</text>
+  <text x="1380" y="596" text-anchor="end" class="small green">Applied revision 18 of 18</text>
+  <rect x="586" y="614" width="488" height="138" rx="18" fill="#191d19"/>
+  <text x="606" y="642" class="mono">server.conf</text><text x="1054" y="642" text-anchor="end" class="small muted">Configuration</text>
+  <text x="606" y="667" class="mono">ca.crt · server.crt</text><text x="1054" y="667" text-anchor="end" class="small muted">Certificates</text>
+  <text x="606" y="692" class="mono">server.key</text><text x="1054" y="692" text-anchor="end" class="small muted">Private · hidden</text>
+  <text x="606" y="727" class="mono">crl.pem</text><text x="1054" y="727" text-anchor="end" class="small muted">Revocation list</text>
+  <text x="1100" y="638" class="label">NETWORK POLICY</text>
+  <text x="1100" y="669" class="mono">192.168.50.0/24</text>
+  <text x="1100" y="696" class="small muted">1 approved destination</text>
+  <text x="1100" y="728" class="small green">Other traffic blocked</text>
+  <circle cx="591" cy="785" r="4" fill="#a4e9b3"/><text x="604" y="790" class="small muted">Server certificate and revocation list valid</text>
+  <text x="1380" y="790" text-anchor="end" class="small lime">View configuration →</text>
+
+  <rect x="144" y="846" width="1264" height="112" rx="26" fill="#222620"/>
+  <text x="170" y="878" class="label">RECENT ACTIVITY</text>
+  <circle cx="175" cy="911" r="4" fill="#a4e9b3"/><text x="190" y="916">Office Europe</text>
+  <text x="334" y="916" class="muted">Revision 18 applied successfully</text><text x="648" y="916" class="small muted">2 minutes ago</text>
+  <path d="M805 878v52" class="line"/>
+  <circle cx="837" cy="911" r="4" fill="#f4c578"/><text x="852" y="916">Branch network</text>
+  <text x="1005" y="916" class="amber">Waiting for revision 7</text><text x="1380" y="916" text-anchor="end" class="small lime">View activity →</text>
+  <text x="144" y="983" class="tiny muted">DESIGN PREVIEW · SAMPLE DATA · WEBAPP AND BUNDLE DELIVERY ARE NOT IMPLEMENTED</text>
+</svg>
