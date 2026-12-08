@@ -1,7 +1,11 @@
 # Database-owned credentials and daemon enrollment
 
-Status: proposed implementation plan, 2026-12-08. This document changes no
-application behavior, Compose mounts or running services. Current deployment
+Status: implementation in progress, 2026-12-08. B1 vault and first-start HTTPS
+bootstrap are integrated. Legacy import is out of scope: this application is in
+development and has no existing installations to migrate. Prior SQLite/MySQL
+vault/workflow tests passed; real Apache restart/bootstrap
+and concurrent SQLite initialization pass. B2 Compose transition, B3-B5 and project
+release acceptance remain unfinished. Compose mounts/services are unchanged. Deployment
 still uses external certificate/data-key files as documented in webapp.md and
 daemon.md. User requested planning before implementation.
 
@@ -22,8 +26,9 @@ identity and the last accepted management state survive ordinary restarts, so
 previously provisioned VPNs can recover without the management app. Removing the
 container removes this local state; a newly created container enrolls again.
 This replaces the earlier proposal for externally provisioned per-daemon tokens.
-Implementation is not authorized by this planning update; detailed protocol and
-rotation rules below remain proposals where not explicitly selected by the user.
+The user subsequently authorized implementation of this plan and the project plan.
+Detailed protocol and rotation rules below remain proposals where not explicitly
+selected by the user; resolve routine implementation choices within that scope.
 
 IANITORES_MAIN_SECRET is webapp-only and required on every restart. Storing both
 encrypted keys and their only decryption secret in the same DB would not protect
@@ -49,8 +54,8 @@ paths; removing external file options does not remove TLS or its verification.
 Webapp runtime credentials remain on tmpfs; daemon credentials persist in its
 container writable layer as described below.
 Browser certificate import remains an authenticated application/administrative
-operation that stores credentials in the DB. Legacy paths are accepted only by
-an explicit migration command, not retained as final runtime ENV alternatives.
+operation that stores credentials in the DB. No legacy credential-file import
+or backward-compatible runtime alternatives are required.
 
 ## Storage and key hierarchy
 
@@ -338,7 +343,7 @@ the new daemon can start. Simply changing a foreign key could leave two VPNs act
 Preserve existing boot/sequence/revocation fences. Enrolling does not reset durable
 desired history, revive deleted IDs or override a stale-DB failure.
 
-## Rotation, outage and migration
+## Rotation, outage and deployment transition
 
 Control leaf certificates renew before expiry through issued-identity authentication
 or the existing mTLS connection; use current/pending generations and a bounded
@@ -366,16 +371,13 @@ never fast-forward a stale DB to bypass them. Removing/recreating the container 
 rolling back its local storage loses or regresses that history: explicit backup
 recovery rules still apply. Do not claim rollback safety after losing both histories.
 
-For existing deployments, an explicit import command must validate/decrypt the
-existing data_key and import browser/controller/daemon credentials atomically.
-Preserve the exact old data root to retain bundle encryption, Django signatures
-and controller identity. Import missing control-CA signing key separately, or
-schedule explicit replacement and daemon reenrollment; a public control-ca.crt
-cannot issue certificates. Never silently replace authorities on upgrade.
-Validate restart/decryption/control connectivity before retiring old source files;
-do not automatically delete operator secrets. Default fresh installs use the new
-flow only after migration is available. Update Compose, operator docs and tests
-together; keep current file provisioning working until that transition is tested.
+There are no legacy installations to migrate. Implement fresh initialization and
+authenticated restart only; omit credential-file import commands, old-root import,
+missing legacy signing-key handling and backward compatibility requirements.
+Update Compose, operator docs and tests together for the new credential flow.
+Current file provisioning is development scaffolding awaiting that replacement,
+not an interface to preserve. This scope decision does not authorize deleting any
+existing local databases, credentials or Docker resources automatically.
 
 The proposed final Compose removes the six webapp certificate/data mounts and
 three daemon certificate mounts, together with the external TLS/key file ENV
@@ -391,7 +393,7 @@ its read-only-root setting; do not add a persistent daemon volume.
 | Stage | Changes | Completion evidence |
 | --- | --- | --- |
 | B1: credential store and startup | Installation/wrapped key schema, bootstrap settings, first-run issuer, webapp tmpfs export | SQLite/MySQL fresh start, repeat/concurrent initialization, interrupted transaction, wrong/missing unlock input, encrypted DB contents, no persistent webapp PEM files |
-| B2: safe upgrade | Explicit legacy import, stable root/identities, missing-signing-key handling, Compose transition and removal of external TLS/key file ENV options | Existing encrypted bundles/profiles survive upgrade and restart; failure preserves old state; operator files remain untouched; final runtime uses internal credential paths without removed options/mounts |
+| B2: fresh deployment configuration | Compose transition and removal of external TLS/key file ENV options; no legacy migration | Fresh deployment uses generated DB credentials/internal paths without old file inputs/mounts; restart preserves vault identities; no automatic deletion of local operator data |
 | B3: enrollment and persistent ownership | Daemon registry, shared INIT_TOKEN only before provisioning, verified HTTPS, atomically saved unique token/owner in writable layer | Correct enrollment and crash-safe/idempotent provisioning; reject INIT_TOKEN after provisioning even after restart/outage/expiry, wrong/revoked/cross-daemon credentials, owner change through ENV, wrong HTTPS trust and simultaneous live boot; corrupt identity never falls back to bootstrap |
 | B4: persistent delivery and offline recovery | Per-daemon controller/assignment, durable atomic snapshots/ACKs, unique token and mTLS identity, offline startup and current observations | Two daemon containers receive distinct tokens/assignments; management outage plus daemon stop/start or crash/restart recovers real VPN traffic without webapp; same token/owner retained; stopped/deleted/revoked intent and monotonic fences survive; partial write/disk-full never ACKs partial state; delayed old-boot requests rejected |
 | B5: lifecycle and operations | Leaf renewal, staged trust/CA changes, Apache reload, MAIN_SECRET/INIT_TOKEN/peer-token rotation, container replacement/upgrade and recovery docs | Expiry/outage/rotation/rejection tests; root rewrap preserves identities; foreign management with INIT_TOKEN cannot take over a provisioned daemon; container recreation loses local state and requires explicit approved replacement/first provisioning; fresh unprovisioned container waits for management; expired VPN trust blocks traffic; full pipeline passes in both DB modes |

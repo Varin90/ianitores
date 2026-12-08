@@ -8,6 +8,16 @@ class ControlLock(models.Model):
     id = models.PositiveSmallIntegerField(primary_key=True, default=1)
 
 
+class Installation(models.Model):
+    """Versioned, atomically initialized installation vault; no plaintext keys."""
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1)
+    identity = models.UUIDField(default=uuid.uuid4, editable=False)
+    version = models.PositiveSmallIntegerField(default=1)
+    salt = models.BinaryField()
+    wrapped_key = models.BinaryField()
+    encrypted_credentials = models.BinaryField()
+
+
 class ControllerState(models.Model):
     id = models.PositiveSmallIntegerField(primary_key=True, default=1)
     sequence = models.PositiveBigIntegerField(default=0)

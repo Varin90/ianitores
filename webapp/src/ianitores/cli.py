@@ -73,6 +73,19 @@ def main():
         if args.command == "healthcheck":
             with urllib.request.urlopen("http://127.0.0.1:8080/health/", timeout=3) as response:
                 sys.exit(0 if response.status == 200 and json.load(response).get("ready") is True else 1)
+        if "IANITORES_MAIN_SECRET" in os.environ:
+            if "IANITORES_DATA_KEY_FILE" in os.environ:
+                raise ValueError("Cannot combine MAIN_SECRET and DATA_KEY_FILE inputs")
+            subprocess.run([sys.executable, "-m", "ianitores.bootstrap"], check=True)
+            os.environ.pop("IANITORES_MAIN_SECRET")
+            os.environ["IANITORES_TLS_CERT_FILE"] = "/run/ianitores/credentials/browser.crt"
+            os.environ["IANITORES_TLS_KEY_FILE"] = "/run/ianitores/credentials/browser.key"
+        elif "IANITORES_DATA_KEY_FILE" not in os.environ:
+            # Controller inherits the initialized runtime, not the main secret.
+            # A fresh serve/admin invocation must authenticate the vault itself.
+            if args.command != "controller" and not (args.command == "manage" and
+                    os.getenv("DJANGO_SETTINGS_MODULE") == "ianitores.testsettings"):
+                raise ValueError("IANITORES_MAIN_SECRET is required")
         import django
         django.setup()
         from django.core.management import call_command
