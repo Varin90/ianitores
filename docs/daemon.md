@@ -43,14 +43,15 @@ UDP 1194-1203 is published for VPN clients; no host API port is published.
 
 | Variable | Default/requirement |
 | --- | --- |
+| IANITORES_INIT_TOKEN | Shared bootstrap token, only used before provisioning |
+| IANITORES_DAEMON_ID | ID registered in Administration |
+| IANITORES_WEBAPP_URL | Verified enrollment HTTPS origin |
+| IANITORES_WEBAPP_CA_B64 | Public webapp CA, omitted for system-trusted HTTPS |
 | IANITORES_LISTEN | :9443, IPv4 host and port |
 | IANITORES_RUNTIME_DIR | /run/ianitores, private writable tmpfs; supplied configurations use this path |
-| IANITORES_TLS_CERT_FILE / IANITORES_TLS_KEY_FILE | Required daemon server pair |
-| IANITORES_CONTROL_CA_FILE | Required control CA |
-| IANITORES_CONTROL_CLIENT_ID | ianitores-webapp, exact required client DNS SAN |
 | IANITORES_ALLOWED_UDP_PORTS | 1194-1203, inclusive range |
 
-There is no persistent state directory setting or daemon data volume. A runtime
+The enrollment identity persists at /var/lib/ianitores-daemon in the container writable layer; no daemon data volume is used. Pairing disables bootstrap token reuse. Configuration snapshots are still temporary; offline VPN restart remains pending. A runtime
 lock prevents two supervisors sharing working files. Startup removes stale
 instance working files and generates a new boot UUID. A bounded full snapshot
 must pass filename/hash, exact directive grammar, policy, reservations and PKI

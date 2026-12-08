@@ -16,12 +16,19 @@ from django.db import close_old_connections, transaction
 from django.utils import timezone
 
 from . import bundles
-from .models import ControllerState, Instance
+from .models import ControllerState, Instance, Daemon
 from .services import lock
 
 
 class Transport:
     def __init__(self):
+        from .crypto import decrypt
+        daemon = Daemon.objects.filter(revoked=False, encrypted_identity__isnull=False).first()
+        if daemon is None:
+            raise ValueError('Waiting for registered daemon enrollment')
+        if daemon.origin != settings.DAEMON_URL:
+            raise ValueError('Unapproved daemon origin')
+        self.token = decrypt(daemon.encrypted_identity)['token']
         origin = urlsplit(settings.DAEMON_URL)
         if origin.scheme != "https" or not origin.hostname or origin.username or origin.path or origin.query or origin.fragment:
             raise ValueError("Daemon URL must be an HTTPS origin")
@@ -37,7 +44,7 @@ class Transport:
     def request(self, path, body=None):
         request = urllib.request.Request(settings.DAEMON_URL + path,
                   data=json.dumps(body).encode() if body is not None else None,
-                  headers={"Content-Type": "application/json"}, method="PUT" if body is not None else "GET")
+                  headers={"Content-Type": "application/json", 'Authorization': 'Bearer ' + self.token}, method="PUT" if body is not None else "GET")
         with self.client.open(request, timeout=10) as response:
             raw = response.read(256 * 1024 + 1)
             if len(raw) > 256 * 1024:
@@ -110,11 +117,10 @@ def run():
     stopped = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stopped.set())
-    transport = Transport()
     while not stopped.is_set():
         try:
             close_old_connections()
-            tick(transport)
+            tick(Transport())
         except Exception:
             # Exception bodies may contain private bundle data or credentials.
             unavailable()

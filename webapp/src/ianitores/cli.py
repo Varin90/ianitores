@@ -78,8 +78,6 @@ def main():
                 raise ValueError("Cannot combine MAIN_SECRET and DATA_KEY_FILE inputs")
             subprocess.run([sys.executable, "-m", "ianitores.bootstrap"], check=True)
             os.environ.pop("IANITORES_MAIN_SECRET")
-            os.environ["IANITORES_TLS_CERT_FILE"] = "/run/ianitores/credentials/browser.crt"
-            os.environ["IANITORES_TLS_KEY_FILE"] = "/run/ianitores/credentials/browser.key"
         elif "IANITORES_DATA_KEY_FILE" not in os.environ:
             # Controller inherits the initialized runtime, not the main secret.
             # A fresh serve/admin invocation must authenticate the vault itself.

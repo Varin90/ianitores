@@ -18,13 +18,12 @@ services:
     environment:
       # Apache/mod_wsgi owns HTTPS :8443; :8080 is a loopback-only health listener.
       IANITORES_PUBLIC_URL: "${IANITORES_PUBLIC_URL:-https://localhost:8443}"
-      IANITORES_TLS_CERT_FILE: /run/secrets/webapp_server_cert
-      IANITORES_TLS_KEY_FILE: /run/secrets/webapp_server_key
+      IANITORES_MAIN_SECRET: ${IANITORES_MAIN_SECRET:?Set IANITORES_MAIN_SECRET}
+      IANITORES_INIT_TOKEN: ${IANITORES_INIT_TOKEN:?Set IANITORES_INIT_TOKEN}
       IANITORES_DAEMON_DELIVERY: "1"
       IANITORES_DAEMON_URL: https://openvpn:9443
       IANITORES_DB_DRIVER: sqlite
       IANITORES_SQLITE_PATH: /var/lib/ianitores/ianitores.sqlite3
-      IANITORES_DATA_KEY_FILE: /run/secrets/data_key
       IANITORES_ALLOWED_UDP_PORTS: 1194-1203
     ports:
       - "${IANITORES_WEB_BIND:-127.0.0.1}:${IANITORES_WEB_PORT:-8443}:8443/tcp"
@@ -33,13 +32,6 @@ services:
     tmpfs:
       - /tmp:size=16m,mode=1777
       - /run/ianitores:size=16m,uid=10001,gid=10001,mode=0700
-    secrets:
-      - webapp_server_cert
-      - webapp_server_key
-      - data_key
-      - control_ca
-      - webapp_client_cert
-      - webapp_client_key
     networks:
       frontend:
         gw_priority: 1
@@ -60,7 +52,7 @@ services:
     # Docker's init forwards signals and reaps orphaned children; no systemd.
     init: true
     stop_grace_period: 30s
-    read_only: true
+    read_only: false
     cap_drop: [ALL]
     # Tested with real OpenVPN, TUN, firewall/NAT and client traffic.
     cap_add: [NET_ADMIN]
@@ -71,11 +63,12 @@ services:
     sysctls:
       net.ipv4.ip_forward: "1"
     environment:
+      IANITORES_INIT_TOKEN: ${IANITORES_INIT_TOKEN:?Set IANITORES_INIT_TOKEN}
+      IANITORES_DAEMON_ID: ${IANITORES_DAEMON_ID:-}
+      IANITORES_WEBAPP_URL: ${IANITORES_WEBAPP_URL:-https://webapp:8443}
+      IANITORES_WEBAPP_CA_B64: ${IANITORES_WEBAPP_CA_B64:-}
       IANITORES_LISTEN: ":9443"
       IANITORES_RUNTIME_DIR: /run/ianitores
-      IANITORES_TLS_CERT_FILE: /run/secrets/daemon_server_cert
-      IANITORES_TLS_KEY_FILE: /run/secrets/daemon_server_key
-      IANITORES_CONTROL_CA_FILE: /run/secrets/control_ca
       IANITORES_CONTROL_CLIENT_ID: ianitores-webapp
       IANITORES_ALLOWED_UDP_PORTS: 1194-1203
     # VPN traffic only. The daemon API has no published host port.
@@ -84,10 +77,6 @@ services:
     tmpfs:
       - /tmp:size=16m,mode=1777
       - /run/ianitores:size=32m,mode=0700
-    secrets:
-      - control_ca
-      - daemon_server_cert
-      - daemon_server_key
     networks:
       control: {}
       vpn:
@@ -107,22 +96,3 @@ networks:
 
 volumes:
   webapp_data: {}
-
-# These are paths only. No certificates, keys, or passwords are committed.
-secrets:
-  webapp_server_cert:
-    file: ../agents_files/runtime/secrets/webapp-server.crt
-  webapp_server_key:
-    file: ../agents_files/runtime/secrets/webapp-server.key
-  data_key:
-    file: ../agents_files/runtime/secrets/data-encryption.key
-  control_ca:
-    file: ../agents_files/runtime/secrets/control-ca.crt
-  webapp_client_cert:
-    file: ../agents_files/runtime/secrets/webapp-client.crt
-  webapp_client_key:
-    file: ../agents_files/runtime/secrets/webapp-client.key
-  daemon_server_cert:
-    file: ../agents_files/runtime/secrets/daemon-server.crt
-  daemon_server_key:
-    file: ../agents_files/runtime/secrets/daemon-server.key

@@ -4,6 +4,7 @@ import asyncio
 import json
 import ssl
 import time
+import hmac
 
 from aiohttp import web
 
@@ -42,6 +43,9 @@ def application(supervisor):
         peer = transport.get_extra_info("peercert") if transport else None
         if not peer or ("DNS", supervisor.settings.client_id) not in peer.get("subjectAltName", ()):
             return web.json_response({"error": "Client certificate identity rejected"}, status=403)
+        if supervisor.settings.peer_token and not hmac.compare_digest(
+                request.headers.get('Authorization', '').encode(), ('Bearer ' + supervisor.settings.peer_token).encode()):
+            return web.json_response({'error': 'Peer identity rejected'}, status=403)
         if active >= 32:
             return web.json_response({"error": "Service busy; retry later"}, status=503)
         active += 1

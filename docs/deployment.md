@@ -39,7 +39,7 @@ docker compose -f dockers/compose.yaml config --quiet
 docker compose -f dockers/compose.yaml -f dockers/compose.mysql.yaml config --quiet
 ```
 
-After provisioning browser/data secrets, dedicated control TLS pairs/CA and
+After configuring the ENV inputs described below and
 bootstrapping the administrator:
 
 ```powershell
@@ -93,46 +93,59 @@ TUN and forwarding prerequisites. Only NET_ADMIN is retained; root OpenVPN child
 and this capability set passed real traffic tests.
 [Compose networking and device attributes](https://docs.docker.com/reference/compose-file/container-spec/).
 
-## Secret provisioning contract for M1
+## Credentials and first daemon enrollment
 
-The scaffold references ignored files under `agents_files/runtime/secrets/`:
+Supply independent, random256bit URL-safe base64 IANITORES_MAIN_SECRET and
+IANITORES_INIT_TOKEN in deployment ENV (or the Compose host .env). MAIN_SECRET is
+webapp-only; INIT_TOKEN is shared with the initially unprovisioned daemon. Neither
+is an administrator password. MySQL additionally uses its application/root password
+file secrets under ignored agents_files/runtime/secrets, as in compose.mysql.yaml.
 
-| File | Purpose |
-| --- | --- |
-| `webapp-server.crt`, `webapp-server.key` | Browser HTTPS certificate/key, with the intended hostname |
-| `control-ca.crt` | Public CA certificate for the separate control trust domain |
-| `webapp-client.crt`, `webapp-client.key` | Controller client-auth certificate/key, DNS SAN ianitores-webapp; mounted only into webapp |
-| `daemon-server.crt`, `daemon-server.key` | Server-auth certificate/key with DNS SAN `openvpn` |
-| `data-encryption.key` | Exactly 32 raw random bytes, created by init-secrets or provisioned manually |
-| `mysql-app-password` | Optional MySQL application password |
-| `mysql-root-password` | Optional, separate MySQL root password, never mounted into the webapp |
+Start MySQL when selected, then start the webapp. Bootstrap an administrator using
+its bootstrap-admin command; no default account exists. Browser TLS and separate
+control authority/client credentials are generated into the encrypted DB and
+exported to webapp tmpfs. The browser certificate uses a generated local authority;
+trust its public CA explicitly or use the planned authenticated certificate import.
+No external browser/daemon TLS certificate/key path ENV options or mounts remain.
 
-The webapp implements init-secrets (local development TLS/data key) and CLI-only
-bootstrap-admin. The daemon still requires operator-supplied control certificates
-as described in its guide. Keep
-the control CA signing key offline, outside the running containers. Browser TLS
-uses its own trust arrangement; do not reuse VPN or control keys. Trust a local
-development browser CA explicitly, rather than adding an insecure TLS bypass.
-No deployment credentials are committed or preconfigured; tests use disposable PKI.
+In Administration, select Register daemon. This release has one configured daemon
+origin (IANITORES_DAEMON_URL, default https://openvpn:9443). Registration cannot select
+arbitrary destinations. Copy the daemon ID and public CA configuration shown there
+to the daemon's deployment: IANITORES_DAEMON_ID, IANITORES_WEBAPP_URL and
+IANITORES_WEBAPP_CA_B64. The shared INIT_TOKEN is supplied externally and never
+redisplayed. The webapp URL must be reachable and covered by its certificate;
+https://webapp:8443 works on the standard Compose network. Start/recreate the
+unprovisioned daemon after setting these values. Generated HTTPS requires this
+explicit public CA trust; system-trusted HTTPS can omit the CA override.
 
-Compose secrets are file mounts in a local Compose deployment, not an encrypted
-vault. Protect source-file permissions and backups; check that the webapp's UID
-10001 can read only its assigned files. Do not rely on unsupported ownership
-remapping of file-backed secrets. The webapp Dockerfile initializes
-`/var/lib/ianitores` for UID 10001; fresh named-volume and restart checks passed.
-[Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/).
+The daemon initiates verified HTTPS enrollment; redirects/proxies are disabled.
+The webapp returns a random unique peer token, daemon server pair and public
+control trust. The daemon atomically saves its owner/pairing under
+/var/lib/ianitores-daemon in the container writable layer and confirms using the
+unique token. A confirmed registration rejects INIT_TOKEN. Same-attempt pending
+retries are idempotent; another enrollment attempt cannot replace the pairing.
+Normal control requests require the unique token and mTLS. No bootstrap listener
+exists on the daemon. API/DB remain private; only browser HTTPS and VPN UDP are
+published. Apache passes bearer authorization to Django for enrollment.
 
-Environment variables contain settings and secret paths, not passwords. Daemon
-variables and healthcheck are implemented. Webapp browser TLS, database and data-key
-variables and control delivery variables are implemented. The MySQL override uses the official image's
-`MYSQL_PASSWORD_FILE` and `MYSQL_ROOT_PASSWORD_FILE` support. Changing these files
-does not change passwords in an already-initialized database: rotate credentials
-in MySQL and update consumers deliberately.
-[Official image initialization behavior](https://github.com/docker-library/docs/blob/master/mysql/README.md).
+Restart of the same daemon reuses the saved owner/token regardless of changed
+ENV; corrupt/incomplete pairing fails closed. Removing the container loses its
+identity; there is no automatic re-pairing of an already provisioned registration.
+An explicit administrator replacement/recovery workflow is still pending. Keep
+this distinction in mind when Compose recreates containers for an image upgrade.
+Do not delete preview data or database/root secrets as an upgrade step.
+
+Enrollment is bounded/throttled and secrets are excluded from request/error logs.
+Unique daemon credentials persist with0700directory/0600files. The daemon retains
+NET_ADMIN only and no-new-privileges; its root is writable for pairing storage.
+Webapp root remains read-only. Automatic TLS/token rotation, multi-daemon routing
+and durable offline VPN snapshots remain unfinished; pairing persistence alone
+does not implement offline VPN restart.
 
 ## Persistent data and upgrades
 
-Only the webapp/database owns persistent application state. The daemon has no
+The webapp/database owns management intent. The daemon retains its enrollment identity
+inside its writable container layer. It has no
 `daemon_data` mount and writes instance files only to `/run/ianitores` tmpfs.
 Its restart starts empty and requires webapp/database redelivery. Existing old
 daemon volumes are not automatically deleted during upgrade; protect/dispose

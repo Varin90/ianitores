@@ -224,8 +224,26 @@ def activity(request):
 
 @permitted(admin=True)
 def administration(request):
+    from .models import Daemon
+    from pathlib import Path
+    import base64
+    trust = Path('/run/ianitores/credentials/browser-ca.crt')
     return render(request, "control/administration.html", {"accounts": get_user_model().objects.prefetch_related("groups"),
+                  "daemon": Daemon.objects.first(), "daemon_origin": settings.DAEMON_URL,
+                  "daemon_ca": base64.b64encode(trust.read_bytes()).decode() if trust.exists() else '',
                   "db_driver": settings.DATABASES["default"]["ENGINE"].split(".")[-1]})
+
+
+@permitted(admin=True)
+@require_POST
+@transaction.atomic
+def daemon_register(request):
+    from .models import Daemon
+    services.lock()
+    if not Daemon.objects.exists():
+        Daemon.objects.create(name='OpenVPN daemon', origin=settings.DAEMON_URL)
+        services.audit(request.user, 'daemon.registered', settings.DAEMON_URL)
+    return redirect('administration')
 
 
 @permitted(admin=True)

@@ -30,6 +30,11 @@ def provision():
              "device.crt": vpn.pem(device), "device.key": vpn.private(device_key)}
     for name, value in files.items():
         (DATA / name).write_text(value)
+    (DATA / 'identity.json').write_text(json.dumps({
+        'webapp_url': 'https://unavailable.example', 'webapp_ca': control.pem(control.ca),
+        'daemon_id': str(uuid4()), 'enrollment_id': str(uuid4()), 'token': 'component-test-peer',
+        'cert': control.pem(server), 'key': control.private(server_key),
+        'ca': control.pem(control.ca), 'client_id': 'ianitores-webapp'}))
     body = desired(vpn.material())
     body["config"]["allowed_destinations"] = ["203.0.113.10/32"]
     (DATA / "request.json").write_text(json.dumps({"id": str(uuid4()), "body": body}))
@@ -52,7 +57,8 @@ async def probe():
     request = json.loads((DATA / "request.json").read_text())
     context = ssl.create_default_context(cafile=str(DATA / "control-ca.crt"))
     context.load_cert_chain(DATA / "webapp.crt", DATA / "webapp.key")
-    async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=context), timeout=aiohttp.ClientTimeout(total=5)) as api:
+    async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=context), timeout=aiohttp.ClientTimeout(total=5),
+                                   headers={'Authorization': 'Bearer component-test-peer'}) as api:
         endpoint = "https://openvpn:9443/v2"
         for attempt in range(30):
             try:

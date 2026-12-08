@@ -14,10 +14,24 @@
 </div>
 <div>
 <span class="eyebrow">DAEMON DELIVERY</span>
-<strong class="pending">Deferred</strong>
-<small>No daemon requests are sent</small>
+<strong>{% if delivery_enabled %}{% if controller.last_contact and not controller.error %}Connected{% else %}Waiting for daemon{% endif %}{% else %}Disabled{% endif %}</strong>
+<small>{{ controller.error }}</small>
 </div>
 </div>
+<h2>Daemon enrollment</h2>
+{% if daemon %}
+<p>{{ daemon.name }} Ã‚Â· {{ daemon.origin }}</p>
+<p>Daemon ID: <code>{{ daemon.id }}</code></p>
+<p>{% if daemon.revoked %}Revoked{% elif daemon.provisioned %}Provisioned{% elif daemon.encrypted_identity %}Awaiting confirmation{% else %}Awaiting first enrollment{% endif %}</p>
+<p>Configure this ID as <code>IANITORES_DAEMON_ID</code> and the shared bootstrap token as <code>IANITORES_INIT_TOKEN</code> in the daemon deployment. Supply the webapp HTTPS origin and its public CA trust.</p>
+<pre>IANITORES_DAEMON_ID={{ daemon.id }}
+IANITORES_WEBAPP_URL=https://webapp:8443
+IANITORES_WEBAPP_CA_B64={{ daemon_ca }}</pre>
+<p class="muted">The URL must be reachable from the daemon and covered by the webapp certificate. The init token stays in deployment ENV and is never displayed here. This release manages one registered daemon.</p>
+{% else %}
+<p>Register the configured daemon at {{ daemon_origin }} before starting enrollment.</p>
+<form method="post" action="{% url 'daemon-register' %}">{% csrf_token %}<button type="submit">Register daemon</button></form>
+{% endif %}
 <h2>Management accounts</h2>
 <div class="table-scroll">
 <table>

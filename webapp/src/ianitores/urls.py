@@ -1,7 +1,10 @@
 from django.urls import path
 from control import views
+from control.enrollment import enroll
 
 urlpatterns = [
+    path("administration/daemon/register/", views.daemon_register, name='daemon-register'),
+    path("api/enroll/", enroll),
     path("health/", views.health), path("login/", views.sign_in, name="login"), path("logout/", views.sign_out, name="logout"),
     path("", views.instances, name="instances"), path("overview/", views.overview, name="overview"),
     path("instances/new/", views.instance_edit, name="instance-new"),

@@ -5,6 +5,8 @@ host installations or host secret files; all test resources removed in finally.
 """
 
 import json
+import os
+import base64
 from pathlib import Path
 import subprocess
 import time
@@ -29,12 +31,8 @@ def main():
     daemon_image, web_image = "ianitores-daemon:development", "ianitores-webapp:development"
     base = ["--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--tmpfs", "/tmp:mode=1777"]
     vpn = [*base, "--cap-add", "NET_ADMIN", "--device", "/dev/net/tun"]
-    env = ["-e", "IANITORES_DATA_KEY_FILE=/var/lib/ianitores/secrets/data-encryption.key",
-           "-e", "IANITORES_TLS_CERT_FILE=/var/lib/ianitores/secrets/webapp-server.crt",
-           "-e", "IANITORES_TLS_KEY_FILE=/var/lib/ianitores/secrets/webapp-server.key",
-           "-e", "IANITORES_CONTROL_CA_FILE=/var/lib/ianitores/secrets/control-ca.crt",
-           "-e", "IANITORES_CONTROL_CERT_FILE=/var/lib/ianitores/secrets/client.crt",
-           "-e", "IANITORES_CONTROL_KEY_FILE=/var/lib/ianitores/secrets/client.key"]
+    env = ["-e", "IANITORES_MAIN_SECRET=" + base64.urlsafe_b64encode(os.urandom(32)).decode(),
+           "-e", "IANITORES_INIT_TOKEN=" + base64.urlsafe_b64encode(os.urandom(32)).decode()]
 
     def web_probe(*args):
         print(docker("exec", web, "python3", "/tests/pipeline_web.py", *args), flush=True)
@@ -60,19 +58,16 @@ def main():
         docker("network", "create", egress)
         for volume in (web_data, daemon_secrets, profiles):
             docker("volume", "create", volume)
-        docker("run", "--rm", "--network", "none", "--user", "0:0", "-v", web_data + ":/var/lib/ianitores",
-               web_image, "init-secrets", "--directory", "/var/lib/ianitores/secrets")
         docker("run", "--rm", "--network", "none", *mount, *daemon_tests,
                "-v", web_data + ":/web", "-v", daemon_secrets + ":/daemon-secrets", "-v", profiles + ":/profiles",
-               "--entrypoint", "python3", daemon_image, "/tests/pipeline_provision.py")
+               "--user", "0:0", "-v", web_data + ":/var/lib/ianitores", *env, "--entrypoint", "python3", web_image, "/tests/pipeline_provision.py")
         docker("run", "--rm", "--network", "none", "-v", web_data + ":/var/lib/ianitores", *env, web_image,
                "bootstrap-admin", "--username", "administrator", "--password-file", "/var/lib/ianitores/bootstrap-password")
         docker("run", "-d", "--name", target, "--network", egress, *vpn, *daemon_tests,
                "--entrypoint", "python3", daemon_image, "/daemon-tests/container_probe.py", "target")
         docker("create", "--name", daemon, "--network", control, "--network-alias", "openvpn", "--init", *vpn,
                "--sysctl", "net.ipv4.ip_forward=1", "--tmpfs", "/run/ianitores:size=32m,mode=0700",
-               "-v", daemon_secrets + ":/secrets:ro", "-e", "IANITORES_TLS_CERT_FILE=/secrets/server.crt",
-               "-e", "IANITORES_TLS_KEY_FILE=/secrets/server.key", "-e", "IANITORES_CONTROL_CA_FILE=/secrets/control-ca.crt", daemon_image)
+               "-v", daemon_secrets + ":/var/lib/ianitores-daemon", daemon_image)
         docker("network", "connect", "--gw-priority", "1", egress, daemon)
         docker("start", daemon)
         ready(daemon, "ianitores-daemon")
@@ -99,7 +94,7 @@ def main():
         ready(daemon, "ianitores-daemon")
         # Query using the stopped webapp's settings in a one-shot controller container.
         empty = json.loads(docker("run", "--rm", "--network", control, "-v", web_data + ":/var/lib/ianitores", *env,
-            "--entrypoint", "python3", web_image, "-c", "import django;django.setup();import json;from control.controller import Transport;print(json.dumps(Transport().request('/v2/status')))"))
+            web_image, "manage", "shell", "-v", "0", "-c", "import json;from control.controller import Transport;print(json.dumps(Transport().request('/v2/status')))"))
         assert empty["instances"] == [] and empty["boot_id"] != first["boot_id"]
         route()
         docker("start", web)
@@ -126,7 +121,9 @@ def main():
         assert sorted(i["desired_state"] for i in state["instances"]) == ["deleted", "stopped"]
         assert docker("exec", daemon, "python3", "-c", "from pathlib import Path;print(list(Path('/run/ianitores/instances').glob('*/server.key')))") == "[]"
         mounts = json.loads(docker("inspect", daemon))[0]["Mounts"]
-        assert all(m["Destination"] == "/secrets" and not m["RW"] for m in mounts)
+        # Test fixture pairing is the only durable mount; production pairing uses
+        # the writable container layer. No management DB is exposed to the daemon.
+        assert all(m["Destination"] == "/var/lib/ianitores-daemon" and m["RW"] for m in mounts)
         print("PASS: deletion/stopped intent survives resync; daemon has no persistent instance storage", flush=True)
         for name in (web, daemon):
             docker("stop", "--time", "30", name)

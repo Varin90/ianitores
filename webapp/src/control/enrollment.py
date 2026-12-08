@@ -1,0 +1,80 @@
+"""Explicit registered-origin enrollment; bootstrap cannot replace an owner."""
+import hmac
+import json
+import os
+import secrets
+from datetime import timedelta
+from urllib.parse import urlsplit
+from uuid import UUID
+
+from django.conf import settings
+from django.db import transaction
+from django.http import JsonResponse
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_POST
+
+from .credential_store import secret_bytes
+from .crypto import decrypt, encrypt
+from .deployment_pki import issue
+from .models import ControlLock, Daemon, Installation, LoginThrottle
+from django.utils import timezone
+
+
+@csrf_exempt
+@require_POST
+@transaction.atomic
+def enroll(request):
+    # No cookies or browser sessions authenticate this endpoint.
+    if not request.is_secure() or len(request.body) > 4096:
+        return JsonResponse({'error': 'Invalid enrollment'}, status=400)
+    ControlLock.objects.select_for_update().get(pk=1)
+    now = timezone.now()
+    bucket, _ = LoginThrottle.objects.get_or_create(fingerprint='daemon-enrollment', defaults={'window_start': now})
+    if now - bucket.window_start > timedelta(minutes=1):
+        bucket.window_start, bucket.attempts = now, 0
+    bucket.attempts += 1
+    bucket.save()
+    if bucket.attempts > 60:
+        return JsonResponse({'error': 'Retry later'}, status=429)
+    try:
+        body = json.loads(request.body)
+        if set(body) != {'daemon_id', 'enrollment_id', 'boot_id'}:
+            raise ValueError()
+        daemon = Daemon.objects.get(pk=UUID(body['daemon_id']), revoked=False)
+        attempt, boot = UUID(body['enrollment_id']), UUID(body['boot_id'])
+    except (ValueError, TypeError, KeyError, Daemon.DoesNotExist):
+        return JsonResponse({'error': 'Invalid enrollment'}, status=403)
+    supplied = request.headers.get('Authorization', '')
+    if daemon.encrypted_identity:
+        identity = decrypt(daemon.encrypted_identity)
+        if hmac.compare_digest(supplied.encode(), ('Bearer ' + identity['token']).encode()):
+            if daemon.enrollment_id != attempt:
+                return JsonResponse({'error': 'Identity mismatch'}, status=403)
+            daemon.provisioned, daemon.boot_id = True, boot
+            daemon.save(update_fields=['provisioned', 'boot_id'])
+            return JsonResponse({'confirmed': True})
+        if daemon.provisioned or daemon.enrollment_id != attempt:
+            return JsonResponse({'error': 'Already paired'}, status=403)
+    initial = os.getenv('IANITORES_INIT_TOKEN', '')
+    try:
+        secret_bytes(initial)
+    except ValueError:
+        return JsonResponse({'error': 'Enrollment unavailable'}, status=503)
+    if not hmac.compare_digest(supplied.encode(), ('Bearer ' + initial).encode()):
+        return JsonResponse({'error': 'Enrollment denied'}, status=403)
+    if not daemon.encrypted_identity:
+        # Signing material is loaded from the encrypted vault using runtime root;
+        # MAIN_SECRET is absent from Apache's environment.
+        from .credential_store import data_cipher
+        record = Installation.objects.get(pk=1)
+        credentials = json.loads(data_cipher(settings.DATA_KEY).decrypt(bytes(record.encrypted_credentials)))
+        pair = issue(credentials['control_ca'], [urlsplit(daemon.origin).hostname])
+        identity = {**pair, 'ca': credentials['control_ca']['ca_cert'],
+                    'client_id': 'ianitores-webapp', 'token': secrets.token_urlsafe(32),
+                    'daemon_id': str(daemon.id)}
+        daemon.enrollment_id, daemon.boot_id = attempt, boot
+        daemon.encrypted_identity = encrypt(identity)
+        daemon.save()
+    response = JsonResponse(identity)
+    response['Cache-Control'] = 'no-store'
+    return response

@@ -26,6 +26,18 @@ class ControllerState(models.Model):
     error = models.CharField(max_length=160, blank=True)
 
 
+class Daemon(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    slot = models.PositiveSmallIntegerField(default=1, unique=True)
+    name = models.CharField(max_length=80)
+    origin = models.URLField()
+    enrollment_id = models.UUIDField(null=True)
+    boot_id = models.UUIDField(null=True)
+    encrypted_identity = models.BinaryField(null=True)
+    provisioned = models.BooleanField(default=False)
+    revoked = models.BooleanField(default=False)
+
+
 class Instance(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=80, unique=True)

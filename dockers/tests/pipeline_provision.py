@@ -1,29 +1,34 @@
-"""Disposable control PKI; no secrets are returned to the host."""
-
+"""Disposable integration identities issued by the real DB vault; never host logs."""
+import json
 import os
 from pathlib import Path
 import secrets
-import sys
-
-sys.path.insert(0, "/daemon-tests")
-from fixtures import PKI
-
-os.umask(0o077)
-authority = PKI()
-server, server_key = authority.issue("openvpn", server=True)
-client, client_key = authority.issue("ianitores-webapp")
-for directory, values in ((Path("/daemon-secrets"), {
-        "control-ca.crt": authority.pem(authority.ca), "server.crt": authority.pem(server), "server.key": authority.private(server_key)}),
-        (Path("/web/secrets"), {"control-ca.crt": authority.pem(authority.ca),
-        "client.crt": authority.pem(client), "client.key": authority.private(client_key)})):
-    for name, value in values.items():
-        path = directory / name
-        path.write_text(value)
-        os.chmod(path, 0o600)
-        if str(directory).startswith("/web"):
-            os.chown(path, 10001, 10001)
-password = Path("/web/bootstrap-password")
+from uuid import uuid4
+from ianitores.bootstrap import main
+main()
+from django.conf import settings
+from control.models import Installation, Daemon
+from control.credential_store import unlock
+from control.deployment_pki import issue
+from control.crypto import encrypt
+root, credentials = unlock(Installation.objects.get(), os.environ['IANITORES_MAIN_SECRET'])
+settings.DATA_KEY = root
+pair = issue(credentials['control_ca'], ['openvpn'])
+ident = str(uuid4())
+identity = {**pair, 'ca': credentials['control_ca']['ca_cert'], 'client_id': 'ianitores-webapp',
+            'token': secrets.token_urlsafe(32), 'daemon_id': ident}
+Daemon.objects.create(id=ident, name='Pipeline', origin=settings.DAEMON_URL,
+                      encrypted_identity=encrypt(identity), provisioned=True)
+owner = {**identity, 'webapp_url': 'https://webapp:8443', 'webapp_ca': credentials['browser_ca']['ca_cert'],
+         'enrollment_id': str(uuid4())}
+path = Path('/daemon-secrets/identity.json')
+path.write_text(json.dumps(owner))
+path.chmod(0o600)
+password = Path('/web/bootstrap-password')
 password.write_text(secrets.token_urlsafe(24))
-os.chown(password, 10001, 10001)
-os.chown("/profiles", 10001, 10001)
-os.chmod("/profiles", 0o750)
+password.chmod(0o600)
+for path in Path('/var/lib/ianitores').rglob('*'):
+    os.chown(path, 10001, 10001)
+os.chown('/var/lib/ianitores',10001,10001)
+os.chown('/profiles',10001,10001)
+os.chmod('/profiles',0o750)

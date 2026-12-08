@@ -107,6 +107,7 @@ class Settings:
     ca: str
     client_id: str
     ports: frozenset
+    peer_token: str = ''
 
     @classmethod
     def environment(cls):
@@ -117,6 +118,6 @@ class Settings:
         runtime = Path(os.getenv("IANITORES_RUNTIME_DIR", "/run/ianitores"))
         return cls(runtime / "instances",
                    Path(os.getenv("IANITORES_RUNTIME_DIR", "/run/ianitores")), host or "0.0.0.0", int(port),
-                   os.environ["IANITORES_TLS_CERT_FILE"], os.environ["IANITORES_TLS_KEY_FILE"],
-                   os.environ["IANITORES_CONTROL_CA_FILE"],
+                   '/var/lib/ianitores-daemon/server.crt', '/var/lib/ianitores-daemon/server.key',
+                   '/var/lib/ianitores-daemon/control-ca.crt',
                    os.getenv("IANITORES_CONTROL_CLIENT_ID", "ianitores-webapp"), frozenset(range(low, high + 1)))

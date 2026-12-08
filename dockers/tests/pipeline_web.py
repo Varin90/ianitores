@@ -29,7 +29,7 @@ class Token(HTMLParser):
 
 class Browser:
     def __init__(self):
-        context = ssl.create_default_context(cafile=str(ROOT / "secrets/webapp-server.crt"))
+        context = ssl.create_default_context(cafile='/run/ianitores/credentials/browser-ca.crt')
         self.client = urllib.request.build_opener(urllib.request.ProxyHandler({}),
             urllib.request.HTTPSHandler(context=context), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
         self.post("/login/", {"username": "administrator", "password": (ROOT / "bootstrap-password").read_text()})

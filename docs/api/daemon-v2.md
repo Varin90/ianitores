@@ -6,6 +6,14 @@ state. HTTPS 9443 is private; authenticate using a dedicated control CA, server
 DNS SAN `openvpn`, and client DNS SAN `ianitores-webapp`. Both parties verify TLS.
 Browser sessions and VPN client certificates do not authorize this API.
 
+Provisioned daemons additionally require `Authorization: Bearer UNIQUE_PEER_TOKEN`
+on every API request. This token is issued through verified HTTPS enrollment,
+stored encrypted in the management DB and saved in the daemon's private writable
+container layer. The shared init token never authorizes control requests. Initial
+enrollment and registration are described in [deployment](../deployment.md).
+The saved pairing survives ordinary restarts; desired snapshots remain boot-scoped
+until durable VPN-state recovery is implemented.
+
 ## Status
 
 `GET /v2/status` returns:

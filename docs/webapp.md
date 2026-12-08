@@ -182,11 +182,11 @@ than replace identities. Generated browser trust must be explicitly installed by
 the operator; the public `browser-ca.crt` is available in that runtime directory.
 
 Browser and control CAs are separate; generated leaves have90day validity, correct
-SAN/purpose and strict TLS identifiers. Automatic renewal is still pending. Before
-enrollment is delivered, leave `IANITORES_DAEMON_DELIVERY=0` for this new startup
-mode. Existing Compose file provisioning is temporary development scaffolding;
-simply putting MAIN_SECRET in the host `.env` does not
-switch the existing Compose configuration or convert its daemon credentials.
+SAN/purpose and strict TLS identifiers. Automatic renewal is still pending.
+Enrollment is available from Administration; register the configured daemon and
+supply its ID, webapp URL/public trust and shared init token to its deployment.
+Standard Compose now passes MAIN_SECRET and INIT_TOKEN from the host ENV/.env.
+External browser/daemon certificate-key path ENV options and mounts are removed.
 
 This application has no legacy installations to migrate. No credential-file import
 command is provided. Combining MAIN_SECRET and DATA_KEY_FILE on normal startup is
@@ -196,23 +196,23 @@ silently replacing encryption identities; local data is never automatically dele
 `webapp/tests/bootstrap_probe.py` runs inside the image to exercise actual Apache
 HTTPS bootstrap/restart, lost-runtime reconstruction, rejected secrets/hostname
 changes, private file modes, concurrent bootstrap and clean shutdown. Vault
-tests are included in the normal `control` suite. Enrollment, daemon persistence,
-multi-daemon delivery and lifecycle renewal remain separate unfinished stages.
+tests are included in the normal `control` suite. Enrollment and persistent pairing are implemented for the single configured daemon. Durable VPN snapshots,
+multi-daemon delivery and lifecycle renewal remain unfinished stages.
 
-### Existing file-based deployment
+### Other deployment settings
 
 Runtime variables: `IANITORES_PUBLIC_URL` (HTTPS origin, default
-`https://localhost:8443`), browser TLS certificate/key file paths,
-`IANITORES_DATA_KEY_FILE`, `IANITORES_DB_DRIVER`, `IANITORES_SQLITE_PATH`,
+`https://localhost:8443`), generated browser TLS,
+`IANITORES_MAIN_SECRET` and `IANITORES_INIT_TOKEN`, `IANITORES_DB_DRIVER`, `IANITORES_SQLITE_PATH`,
 `IANITORES_ALLOWED_UDP_PORTS` (default 1194-1203), and the MySQL host/database/user/
 password-file settings already declared in the override. Apache listener ports
 are fixed internally; Compose changes the published browser port.
 
 Compose sets `IANITORES_DAEMON_DELIVERY=1` to supervise the controller alongside
 Apache. Standalone image runs default to disabled for independent inspection.
-`IANITORES_DAEMON_URL` defaults to `https://openvpn:9443`; control CA/cert/key paths
-are `IANITORES_CONTROL_CA_FILE`, `IANITORES_CONTROL_CERT_FILE`, and
-`IANITORES_CONTROL_KEY_FILE`. The client verifies server TLS and forbids redirects
+`IANITORES_DAEMON_URL` defaults to `https://openvpn:9443`; the controller consumes
+internally managed control credentials and the issued peer token from the DB.
+The client verifies server TLS and forbids redirects
 and proxies. Delivery errors leave work pending and mark runtime state unknown.
 The controller persists sequence, current boot, last contact and latest error;
 Instance rows persist accepted/applied revisions, boot, observation time and error.

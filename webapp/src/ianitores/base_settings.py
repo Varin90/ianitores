@@ -1,4 +1,4 @@
-﻿import hashlib
+import hashlib
 import hmac
 import os
 from pathlib import Path
@@ -10,7 +10,7 @@ PUBLIC_URL = os.getenv("IANITORES_PUBLIC_URL", "https://localhost:8443").rstrip(
 origin = urlsplit(PUBLIC_URL)
 if origin.scheme != "https" or not origin.hostname or origin.path or origin.query or origin.fragment or origin.username:
     raise ValueError("IANITORES_PUBLIC_URL must be an HTTPS origin")
-ALLOWED_HOSTS = [origin.hostname, "localhost", "127.0.0.1"]
+ALLOWED_HOSTS = [origin.hostname, "localhost", "127.0.0.1", "webapp"]
 CSRF_TRUSTED_ORIGINS = [PUBLIC_URL]
 INSTALLED_APPS = ["django.contrib.auth", "django.contrib.contenttypes", "django.contrib.sessions",
                   "django.contrib.messages", "control"]
@@ -73,4 +73,3 @@ LOGGING = {"version": 1, "disable_existing_loggers": False,
            "handlers": {"null": {"class": "logging.NullHandler"}},
            "loggers": {"django.request": {"handlers": ["null"], "propagate": False},
                        "django.security": {"handlers": ["null"], "propagate": False}}}
-

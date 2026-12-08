@@ -31,7 +31,11 @@ async def healthcheck():
 
 async def serve():
     os.umask(0o077)
+    from dataclasses import replace
+    from .enrollment import provision, confirm
+    owner, boot = await provision()
     settings = Settings.environment()
+    settings = replace(settings, peer_token=owner['token'], client_id=owner['client_id'])
     if any(not re.fullmatch(r"/[A-Za-z0-9_./-]+", str(p)) for p in (settings.work, settings.runtime)):
         raise ValueError("State and runtime paths must use absolute, simple Unix paths")
     settings.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -45,6 +49,7 @@ async def serve():
         network = Network()
         await network.discover()
         supervisor = Supervisor(settings, network)
+        supervisor.boot_id = boot
         api = web.AppRunner(application(supervisor), access_log=None, shutdown_timeout=20,
                             keepalive_timeout=10, max_line_size=4096, max_field_size=4096)
         health = web.AppRunner(health_application(supervisor), access_log=None)
@@ -52,6 +57,7 @@ async def serve():
         for sig in (signal.SIGTERM, signal.SIGINT):
             asyncio.get_running_loop().add_signal_handler(sig, stopped.set)
         waiter = None
+        confirmation = asyncio.create_task(confirm(owner, boot))
         try:
             await api.setup()
             await health.setup()
@@ -68,6 +74,8 @@ async def serve():
                 await supervisor.task
                 raise RuntimeError("Supervisor stopped unexpectedly")
         finally:
+            confirmation.cancel()
+            await asyncio.gather(confirmation, return_exceptions=True)
             if waiter:
                 waiter.cancel()
             await api.cleanup()

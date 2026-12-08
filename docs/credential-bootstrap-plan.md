@@ -1,13 +1,12 @@
 # Database-owned credentials and daemon enrollment
 
-Status: implementation in progress, 2026-12-08. B1 vault and first-start HTTPS
-bootstrap are integrated. Legacy import is out of scope: this application is in
-development and has no existing installations to migrate. Prior SQLite/MySQL
-vault/workflow tests passed; real Apache restart/bootstrap
-and concurrent SQLite initialization pass. B2 Compose transition, B3-B5 and project
-release acceptance remain unfinished. Compose mounts/services are unchanged. Deployment
-still uses external certificate/data-key files as documented in webapp.md and
-daemon.md. User requested planning before implementation.
+Status: implementation in progress, 2026-12-08. Vault/first-start HTTPS, removal of
+external browser/daemon certificate/key path ENV options, single-daemon registry
+and real INIT_TOKEN enrollment are implemented. The daemon saves its pairing and
+disables bootstrap reuse after provisioning; normal APIs require unique token and
+mTLS. Preview uses that flow with its existing MySQL data. No legacy installs need
+migration. Durable VPN snapshots/offline restart, multi-daemon routing and lifecycle
+rotation/recovery remain unfinished; pairing persistence is separate from those.
 
 ## Requested outcome and recommended decisions
 
@@ -43,7 +42,7 @@ retains its issued identity and accepted state locally for independent recovery.
 The final runtime configuration must remove these operator-facing ENV options
 from both application containers wherever currently supported:
 
-- IANITORES_TLS_CERT_FILE and IANITORES_TLS_KEY_FILE.
+- removed external certificate-path option and removed external key-path option.
 - IANITORES_CONTROL_CA_FILE, IANITORES_CONTROL_CERT_FILE and
   IANITORES_CONTROL_KEY_FILE.
 - IANITORES_DATA_KEY_FILE, replaced by IANITORES_MAIN_SECRET and the DB key hierarchy.
