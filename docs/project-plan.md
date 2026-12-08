@@ -215,7 +215,13 @@ DB after both components restart cannot be detected by the stateless daemon;
 New planned work: [database-owned credentials and daemon enrollment](credential-bootstrap-plan.md).
 The requested target is first-start generation, encrypted DB credential storage
 and automatic credential deployment to registered daemons. The proposed design
-retains an external webapp unlock secret and scoped daemon enrollment inputs.
+uses webapp-only IANITORES_MAIN_SECRET and shared IANITORES_INIT_TOKEN bootstrap,
+followed by webapp-issued unique daemon peer tokens and accepted VPN state in the
+daemon container's writable filesystem. Ordinary restarts retain ownership and
+recover valid saved VPNs without management; INIT_TOKEN is usable only before
+provisioning. Container removal/recreation loses that state and requires approved
+replacement/initial provisioning. This replaces the earlier tmpfs-only proposal.
+External TLS/key file ENV options and their mounts are removed by that plan.
 It is a planning document; current file-based provisioning remains implemented.
 
 The plan assumes a Linux Docker Engine target and local administrator accounts.
