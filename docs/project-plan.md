@@ -110,9 +110,11 @@ access to an instance, not administrator permissions. A VPN user's access is the
 union of their groups' instance grants. All users of an instance share its route
 policy in the first version; groups are not a per-user network firewall.
 
-Multi-host scheduling, high availability, TCP listeners, IPv6, TAP bridging,
+Multi-host scheduling, high availability, TAP bridging,
 SSO/MFA integrations, self-service enrollment, arbitrary OpenVPN configuration
 imports, plugins, and per-group traffic policies can follow a usable first release.
+TCP and IPv6 are now explicit advanced-configurability targets; their runtime and
+deployment support remains unimplemented and is required before exposing them.
 
 ## Repository structure
 
@@ -234,6 +236,62 @@ not access controls: enforce allowed destinations in the daemon's firewall.
 Full-tunnel internet egress can be an explicit instance setting after NAT and
 control-network isolation are verified. Ports outside the published range require
 an operator Compose change, not a daemon Docker API integration.
+
+### Planned: basic and advanced instance configurability
+
+Implement the [instance configuration target](instance-configuration-plan.md).
+Keep the ten current editable instance fields as basic options. Place new,
+non-overlapping settings behind an **Advanced Options** button, collapsed by
+default. Existing subnet/DNS/client-limit/keepalive controls stay basic; preserve
+advanced values while hidden and reveal advanced validation errors. The target
+excludes WireGuard/authenticator controls and the WireGuard-specific Hide OpenVPN
+Option. Restrict Routing is already covered by mandatory allowlist enforcement.
+The target includes **Allow Attached Network Routing** as an advanced checkbox,
+default off. Persist/deliver/enforce each setting through the complete pipeline;
+this section describes planned work, not an implemented form change.
+
+### Planned: Allow Attached Network Routing
+
+Pending implementation, clarified 2026-12-08. Preserve the current default blocking
+of allowed destinations overlapping any directly attached daemon/container network.
+This applies to all such networks, not only management and database services.
+
+Add a per-instance checkbox, **Allow Attached Network Routing**, unchecked by
+default. With it unchecked or absent, retain the current attached-network
+destination rejection. With it checked, allow explicitly approved destinations on
+attached networks, including other containers and reachable management/database
+services. Enabling it does not automatically allow every attached destination:
+the instance's route allowlist and firewall remain authoritative. Always reject a
+VPN client subnet overlapping an attached network or another VPN instance,
+regardless of the checkbox. Service authentication and protection of the daemon's
+private control API remain in force.
+
+Persist this policy in the database, deliver it in the revisioned bundle and enforce
+it in the daemon firewall. Include it in planned durable daemon state so management
+outages and daemon restarts do not change the selected protection. Discover attached
+networks from the daemon's actual interfaces/routes and handle network changes
+safely. This replaces the earlier management/database-specific checkbox proposal;
+no separate service-specific toggle is requested.
+
+Deployment addresses remain operator controlled. VPN clients normally use an
+external endpoint with router/host ports forwarded to the daemon container; do not
+use private Docker addresses as the default client endpoint. The checkbox changes
+VPN access policy only: it does not publish ports, attach Docker networks, create
+forwarding rules on the host/router, or alter independent external access to the
+management webapp. Existing network connectivity is still required.
+
+Acceptance for the M3/M5 follow-up: unchecked/missing setting preserves rejection
+of attached-network destinations for application, management and database containers,
+including overlapping broader CIDRs. Checked setting permits real VPN traffic to
+explicitly allowed containers on an attached network, while other destinations
+remain denied. Define a safe edit flow so unchecking cannot leave previously
+enabled attached-network access active, including existing sessions; report any
+conflicting saved destinations clearly.
+Verify unchanged control API authentication/isolation, client-subnet overlap
+rejection with both checkbox states, both database backends, offline policy
+persistence and external endpoint/port-forwarding cases. Show a safe, specific
+delivery error in the UI when a policy is rejected instead of leaving only a
+generic synchronization failure.
 
 Keep recommended choices revisable until M1; record any change and its rationale
 in the affected project document. Continue with the remaining milestone acceptance

@@ -79,6 +79,23 @@ firewall/NAT enforces the route allowlist and prevents tunnel input to the daemo
 control network and other instances. No raw uploads, plugins/scripts, full tunnel,
 DCO, compression, IPv6 service, per-user traffic rules or Docker API access.
 
+Planned network-policy refinement: per-instance **Allow Attached Network Routing**
+checkbox, default off. Preserve current destination blocking for all directly
+attached networks when off; opt-in permits only explicitly allowed destinations on
+those networks, including other containers. This is not limited to management/DB
+services. Always reject overlapping VPN client pools and retain service
+authentication/private control API protection. Persist and deliver the option as
+part of the revisioned policy, including planned offline state. Not implemented.
+See [the implementation list](project-plan.md#planned-allow-attached-network-routing)
+for deployment boundaries and acceptance checks.
+
+Planned instance configurability keeps current editable settings visible as basic
+options and places new controls in **Advanced Options**, collapsed by default.
+This includes the attached-network checkbox; WireGuard/authenticator settings are
+excluded. Current IPv4/UDP runtime remains unchanged until optional capabilities
+are implemented end to end. The [configuration target](instance-configuration-plan.md)
+defines the basic/advanced mapping, default preservation and acceptance checks.
+
 ## Failure and recovery boundaries
 
 Already-running instances continue through a controller/DB outage while trust
