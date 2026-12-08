@@ -59,7 +59,7 @@ button:hover,.button:hover {
   background:#f0ffb2;
   color:#172010
 }
-a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible {
+a:focus-visible,button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible {
   outline:3px solid var(--lime);
   outline-offset:4px
 }
@@ -782,6 +782,10 @@ td button {
     flex-wrap:wrap
   }
 }
+.advanced-options { margin: 24px 0; }
+.advanced-options summary { cursor: pointer; width: fit-content; }
+.advanced-fields { border-top: 1px solid #44483e; margin-top: 20px; padding-top: 16px; }
+.helptext { display: block; color: #a7afa4; font-size: .85rem; margin-top: 5px; }
 @media(prefers-reduced-motion:no-preference) {
   a,button {
     transition:background .12s ease

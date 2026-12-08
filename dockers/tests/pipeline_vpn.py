@@ -25,12 +25,12 @@ async def main():
                 ready.set()
     reader = asyncio.create_task(drain())
     try:
-        if phase == "revoked":
+        if phase in ('revoked', 'blocked'):
             try:
                 await asyncio.wait_for(ready.wait(), 8)
             except TimeoutError:
                 assert proc.returncode is None and not errors.intersection({"Options error", "Permission denied", "Cannot open TUN"}), "Client setup failed"
-                print("PASS: revoked generated profile cannot reconnect")
+                print('PASS: ' + phase + ' generated profile cannot reconnect')
             else:
                 raise AssertionError("Revoked client connected")
             return
@@ -46,6 +46,12 @@ async def main():
             except OSError:
                 return False
         assert await asyncio.to_thread(reachable, "203.0.113.10", 8080), "Approved destination unreachable"
+        if phase == 'attached':
+            assert await asyncio.to_thread(reachable, sys.argv[3], 8080), 'Attached container unreachable after opt-in'
+            print('PASS: explicitly allowed attached container reachable over VPN')
+        if name == 'Beta':
+            assert await asyncio.to_thread(reachable, 'fd99::10', 8080), 'Approved IPv6 destination unreachable'
+            print('PASS: generated TCP profile carries real approved IPv6 HTTP traffic')
         gateway = "10.88.0.1" if name == "Alpha" else "10.89.0.1"
         route = await asyncio.create_subprocess_exec("ip", "route", "add", "203.0.113.11/32", "via", gateway, "dev", "pipelineclient")
         assert await route.wait() == 0

@@ -3,6 +3,7 @@
 No published ports or daemon involved. Passwords stay in the temporary volume.
 """
 import subprocess
+import os
 import time
 from uuid import uuid4
 
@@ -12,7 +13,7 @@ from container_smoke import docker
 def main():
     prefix = "ianitores-mysql-test-" + uuid4().hex[:8]
     network, volume, server = prefix + "-net", prefix + "-secrets", prefix + "-db"
-    image = "ianitores-webapp:development"
+    image = os.getenv('IANITORES_TEST_WEBAPP_IMAGE', 'ianitores-webapp:development')
     root = "/var/lib/ianitores"
     try:
         docker("network", "create", "--internal", network)

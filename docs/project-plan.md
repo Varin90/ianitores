@@ -1,6 +1,7 @@
 # Ianitores project plan
 
-Status: daemon, Apache/Django webapp and complete bundle delivery implemented.
+Status: daemon, Apache/Django webapp, durable bundle delivery and basic/advanced
+instance configurability implemented.
 Real UI-to-daemon-to-OpenVPN traffic/recovery checks run on Docker Desktop Linux.
 Python, Apache and Ubuntu 26.04 reflect user preferences. Full milestone/release
 acceptance (including restore and standalone Linux) remains open.
@@ -113,8 +114,8 @@ policy in the first version; groups are not a per-user network firewall.
 Multi-host scheduling, high availability, TAP bridging,
 SSO/MFA integrations, self-service enrollment, arbitrary OpenVPN configuration
 imports, plugins, and per-group traffic policies can follow a usable first release.
-TCP and IPv6 are now explicit advanced-configurability targets; their runtime and
-deployment support remains unimplemented and is required before exposing them.
+TCP and IPv6 are implemented advanced options. Deployments must publish the selected
+transport and provide required IPv6 forwarding/reachability.
 
 ## Repository structure
 
@@ -163,7 +164,7 @@ daemon/
     supervisor.py               Process lifecycle, restart backoff, reconciliation
     openvpn.py                  Restricted grammar and temporary materialization
     bundles.py                  Complete bundle/manifest validation
-    state.py                    Atomic private temporary-file writes
+    state.py                    Atomic private writes and durable accepted snapshots
     network.py                  Instance-scoped firewall and routing rules
   tests/                        Daemon unit and process-lifecycle tests
   Dockerfile, .dockerignore
@@ -198,33 +199,33 @@ builds, not an invitation to expose an unfinished management service publicly.
 Do not assign calendar estimates before the first Linux networking spike in M2.
 
 Implemented progress: authenticated v2 snapshots, database-owned bundles and
-retries/tombstones, boot/session fencing, temporary daemon storage, supervision,
+retries/tombstones, boot/session fencing, durable accepted daemon state, supervision,
 firewall/NAT and PKI/grant/revocation workflows. Real pipeline tests create two
 VPNs through Apache forms, connect with generated client profiles, check allowed
-and denied traffic, stable retries, controller outage, empty restart/redelivery,
-revocation across resync, stop/retire persistence and graceful shutdown. Component
+and denied IPv4/IPv6 traffic, stable retries, controller outage, offline restart,
+revocation across offline restart, stop/retire persistence and graceful shutdown. Component
 suites also cover crash recovery, isolation, strict input, roles and both DB modes.
 
 This completes substantial M1-M4 functionality and selected M5 outage/recovery
-checks. M1 release pins/control bootstrap, M4 exhaustive wrong-instance/disabled
+checks. M1 release pins, M4 exhaustive wrong-instance/disabled
 client acceptance, M5 automatic certificate renewal/rollback/restore/transfer/load,
-and M6 standalone Linux-host/release review remain outstanding. A stale restored
-DB after both components restart cannot be detected by the stateless daemon;
+and M6 standalone Linux-host/release review remain outstanding. Losing/rolling back
+both DB and daemon histories loses stale-restore detection;
 [explicit recovery rules](api/daemon-v2.md#restart-and-backup-recovery) apply.
 
 ## Decisions to validate during implementation
 
-New planned work: [database-owned credentials and daemon enrollment](credential-bootstrap-plan.md).
-The requested target is first-start generation, encrypted DB credential storage
-and automatic credential deployment to registered daemons. The proposed design
+Credential stages: [database-owned credentials and daemon enrollment](credential-bootstrap-plan.md).
+First-start generation, encrypted DB credentials, single-daemon enrollment and
+durable offline state are implemented. The design
 uses webapp-only IANITORES_MAIN_SECRET and shared IANITORES_INIT_TOKEN bootstrap,
 followed by webapp-issued unique daemon peer tokens and accepted VPN state in the
 daemon container's writable filesystem. Ordinary restarts retain ownership and
 recover valid saved VPNs without management; INIT_TOKEN is usable only before
 provisioning. Container removal/recreation loses that state and requires approved
 replacement/initial provisioning. This replaces the earlier tmpfs-only proposal.
-External TLS/key file ENV options and their mounts are removed by that plan.
-It is a planning document; current file-based provisioning remains implemented.
+External browser/daemon TLS pair ENV options/mounts are removed. Multi-daemon
+assignment, credential lifecycle and approved replacement workflows remain pending.
 
 The plan assumes a Linux Docker Engine target and local administrator accounts.
 Windows can host development tools, but Linux networking is the acceptance target.
@@ -237,7 +238,7 @@ Full-tunnel internet egress can be an explicit instance setting after NAT and
 control-network isolation are verified. Ports outside the published range require
 an operator Compose change, not a daemon Docker API integration.
 
-### Planned: basic and advanced instance configurability
+### Implemented: basic and advanced instance configurability
 
 Implement the [instance configuration target](instance-configuration-plan.md).
 Keep the ten current editable instance fields as basic options. Place new,
@@ -248,11 +249,11 @@ excludes WireGuard/authenticator controls and the WireGuard-specific Hide OpenVP
 Option. Restrict Routing is already covered by mandatory allowlist enforcement.
 The target includes **Allow Attached Network Routing** as an advanced checkbox,
 default off. Persist/deliver/enforce each setting through the complete pipeline;
-this section describes planned work, not an implemented form change.
+these controls are implemented through the form, bundles, profiles and daemon.
 
 ### Planned: Allow Attached Network Routing
 
-Pending implementation, clarified 2026-12-08. Preserve the current default blocking
+Implemented, clarified 2026-12-08. Preserve the current default blocking
 of allowed destinations overlapping any directly attached daemon/container network.
 This applies to all such networks, not only management and database services.
 
@@ -267,7 +268,7 @@ regardless of the checkbox. Service authentication and protection of the daemon'
 private control API remain in force.
 
 Persist this policy in the database, deliver it in the revisioned bundle and enforce
-it in the daemon firewall. Include it in planned durable daemon state so management
+it in the daemon firewall. Include it in durable daemon state so management
 outages and daemon restarts do not change the selected protection. Discover attached
 networks from the daemon's actual interfaces/routes and handle network changes
 safely. This replaces the earlier management/database-specific checkbox proposal;

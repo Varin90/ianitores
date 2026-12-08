@@ -5,8 +5,8 @@ external browser/daemon certificate/key path ENV options, single-daemon registry
 and real INIT_TOKEN enrollment are implemented. The daemon saves its pairing and
 disables bootstrap reuse after provisioning; normal APIs require unique token and
 mTLS. Preview uses that flow with its existing MySQL data. No legacy installs need
-migration. Durable VPN snapshots/offline restart, multi-daemon routing and lifecycle
-rotation/recovery remain unfinished; pairing persistence is separate from those.
+migration. Durable VPN snapshots/offline restart are implemented and tested with
+real traffic. Multi-daemon routing and lifecycle rotation/recovery remain unfinished.
 
 ## Requested outcome and recommended decisions
 
@@ -374,8 +374,8 @@ There are no legacy installations to migrate. Implement fresh initialization and
 authenticated restart only; omit credential-file import commands, old-root import,
 missing legacy signing-key handling and backward compatibility requirements.
 Update Compose, operator docs and tests together for the new credential flow.
-Current file provisioning is development scaffolding awaiting that replacement,
-not an interface to preserve. This scope decision does not authorize deleting any
+Old file provisioning was development scaffolding, not an interface to preserve.
+This scope decision does not authorize deleting any
 existing local databases, credentials or Docker resources automatically.
 
 The proposed final Compose removes the six webapp certificate/data mounts and
@@ -404,7 +404,7 @@ snapshot recovery and TLS-context renewal; refactor daemon config.py, state.py,
 supervisor.py, openvpn.py and __main__.py startup/shutdown cleanup. Update daemon
 Dockerfile, both entrypoints and dockers/compose*.yaml. Revise architecture,
 deployment/daemon guides and API v2 durability/restart contract together with the
-implementation; those documents currently describe the implemented stateless model.
+implementation; durable acceptance and offline restart now replace the stateless model.
 Extend component tests and dockers/tests/pipeline_* with real enrollment, takeover
 rejection, offline restart, interrupted commit, rotation and multi-daemon scenarios.
 No additional runtime dependency is planned; confirm APIs against the installed

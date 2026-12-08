@@ -80,7 +80,7 @@ UID 10001 with no capabilities. Its healthcheck traverses Apache, Django and the
 migrated database. The daemon healthcheck is implemented as a
 Python console entry point calling its restricted local Unix readiness socket.
 
-UDP ports `1194-1203` are reserved for VPN instances and published on all IPv4
+UDP/TCP ports `1194-1203` are reserved for VPN instances and published on all IPv4
 interfaces by default. Change `IANITORES_VPN_BIND` to restrict the host address.
 Ports are fixed by Compose: the daemon validates assignments within this range.
 Changing or expanding it requires matching Compose and daemon policy changes.
@@ -139,23 +139,27 @@ Enrollment is bounded/throttled and secrets are excluded from request/error logs
 Unique daemon credentials persist with0700directory/0600files. The daemon retains
 NET_ADMIN only and no-new-privileges; its root is writable for pairing storage.
 Webapp root remains read-only. Automatic TLS/token rotation, multi-daemon routing
-and durable offline VPN snapshots remain unfinished; pairing persistence alone
-does not implement offline VPN restart.
+remain unfinished. Durable VPN snapshots/offline restart are implemented separately
+from pairing persistence.
 
 ## Persistent data and upgrades
 
 The webapp/database owns management intent. The daemon retains its enrollment identity
 inside its writable container layer. It has no
-`daemon_data` mount and writes instance files only to `/run/ianitores` tmpfs.
-Its restart starts empty and requires webapp/database redelivery. Existing old
+`daemon_data` mount. Accepted files and security history persist as one private
+snapshot under `/var/lib/ianitores-daemon/snapshots`; temporary process files use
+`/run/ianitores` tmpfs. Restart restores eligible VPNs without management, retaining
+stopped/deleted/revoked intent. Removing/recreating the container loses both pairing
+and snapshots, requiring approved operator recovery. Existing old
 daemon volumes are not automatically deleted during upgrade; protect/dispose
 of any historical private snapshots deliberately. v1 clients must migrate to v2.
 Webapp startup applies migration 0003 for controller/observation state.
 
 Back up the DB consistently and preserve its external encryption key separately.
 Follow [explicit recovery rules](api/daemon-v2.md#restart-and-backup-recovery)
-before restoring a backup; a stateless daemon cannot detect a stale DB after both
-have restarted. Automated safe restore/transfer is not implemented.
+before restoring a backup; retained daemon history detects a stale DB across normal
+restarts, but losing/rolling back both histories loses that protection.
+Automated safe restore/transfer is not implemented.
 
 ## Release prerequisites
 

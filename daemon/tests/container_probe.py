@@ -9,6 +9,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import threading
 from uuid import uuid4
 
 import aiohttp
@@ -50,6 +51,15 @@ def target():
             self.wfile.write(b"reachable")
         def log_message(self, *args):
             pass
+    subprocess.run(['ip', '-6', 'addr', 'add', 'fd99::10/128', 'dev', 'lo'], check=True)
+    subprocess.run(['ip', '-6', 'addr', 'add', 'fd99::11/128', 'dev', 'lo'], check=True)
+    class IPv6Server(http.server.HTTPServer):
+        address_family = socket.AF_INET6
+        def server_bind(self):
+            self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            super().server_bind()
+    ipv6 = IPv6Server(('::', 8080), Handler)
+    threading.Thread(target=ipv6.serve_forever, daemon=True).start()
     http.server.HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
 
 

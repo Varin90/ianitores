@@ -57,6 +57,7 @@ class Instance(models.Model):
     daemon_boot_id = models.CharField(max_length=36, blank=True)
     runtime_error = models.CharField(max_length=160, blank=True)
     observed_at = models.DateTimeField(null=True)
+    diagnostics = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

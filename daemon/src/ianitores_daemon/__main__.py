@@ -50,6 +50,7 @@ async def serve():
         await network.discover()
         supervisor = Supervisor(settings, network)
         supervisor.boot_id = boot
+        await supervisor.restore()
         api = web.AppRunner(application(supervisor), access_log=None, shutdown_timeout=20,
                             keepalive_timeout=10, max_line_size=4096, max_field_size=4096)
         health = web.AppRunner(health_application(supervisor), access_log=None)

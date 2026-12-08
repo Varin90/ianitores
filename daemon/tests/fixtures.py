@@ -72,6 +72,10 @@ def bundle(ident, body, runtime):
     files = {} if body["desired_state"] == "deleted" else {
         "server.conf": permitted_config(ident, config, runtime), "ca.crt": material["ca_cert"],
         "server.crt": material["server_cert"], "server.key": material["server_key"], "crl.pem": material["crl"]}
+    if files and config.get('dh_param_bits', 0):
+        files['dh.pem'] = material['dh_params']
+    if files and config.get('hash_algorithm', 'default') != 'default':
+        files['tls-auth.key'] = material['tls_auth']
     return {"manifest": {"bundle_version": 1, "instance_id": ident, "revision": body["revision"],
         "desired_state": body["desired_state"], "restart_id": body.get("restart_id"),
         "network_policy": {k: v for k, v in config.items() if k != "pki"},

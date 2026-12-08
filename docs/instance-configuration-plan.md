@@ -1,7 +1,7 @@
 # Instance configurability implementation target
 
-Status: planned, requested 2026-12-08. This defines future configuration work;
-the current form and daemon behavior have not changed. The target uses the user's
+Status: implemented 2026-12-08; broader cross-client/release acceptance remains open.
+The form, bundles, profiles and daemon implement this target. It uses the user's
 reference screenshot with WireGuard and authenticator settings excluded for now.
 
 ## Basic options
@@ -27,19 +27,20 @@ with the screenshot's examples.
 
 ## Advanced Options
 
-Add an **Advanced Options** button to create/edit forms. Its section is collapsed
+Create/edit forms have an **Advanced Options** disclosure button using native HTML
+details/summary, keyboard accessible without JavaScript. Its section is collapsed
 by default and contains the following additional controls. Existing fixed runtime
 behavior is the baseline; making a behavior configurable requires actual support
 through the full webapp-to-daemon pipeline.
 
 | Additional option | Implementation target |
 | --- | --- |
-| Protocol | OpenVPN transport selection; retain UDP by default. TCP needs listener, reservation, publication and profile support before being selectable. |
+| Protocol | UDP by default or TCP, with matching server/client grammar. Standard Compose publishes both protocols; existing deployments must update their own publications. |
 | Bind Address | Optional daemon-local listener address; empty retains current all-interface binding. Keep independent of external client Endpoint. |
-| Enable IPv6 | Optional IPv6 addressing, routing, profiles and firewall support; off by default. Implement the whole data path before enabling the control. |
-| DH Param Bits | Optional finite-field DH parameter size where applicable. Current generated configuration uses dh none; keep that default and do not imply this controls ECDHE. |
+| Enable IPv6 | Off by default; derives fd42:HHHH:LLLL::/64 from the IPv4 pool address, with IPv6 client addressing, approved routes and firewall/NAT. Deployment forwarding/reachability is required. |
+| DH Param Bits | Automatic dh none by default; optional 2048/3072/4096-bit FFDHE parameters in dh.pem, with matching server/client TLS group selection. This does not set ECDHE curve size. |
 | Encryption Cipher | Validated supported data-cipher selection/policy, reflected in server and client configurations; retain current cipher policy by default. |
-| Hash Algorithm | Validated authentication digest where applicable; explain that AEAD/GCM authenticates data without a separate data-channel digest. Screenshot SHA-1 is not a requested default. |
+| Hash Algorithm | Explicit SHA-256/384/512 enables control-channel tls-auth with a private per-instance key and matching client profiles. GCM authenticates data independently; default preserves existing behavior. |
 | DNS Search Domain | Validated search suffix supplied to supported clients. |
 | Tunnel MTU | Optional tunnel-interface MTU, consistently applied to server/client configuration. |
 | MSS MTU | Optional TCP segment-size adjustment for traffic inside the tunnel. |
@@ -51,6 +52,11 @@ through the full webapp-to-daemon pipeline.
 | Inter-Client Routing | Optional communication between clients of the same instance, enforced in routing/firewall; preserve current client isolation by default. |
 | Multihome | Optional UDP listener behavior for multiple local/external addresses; validate with binding and address-family settings. |
 | Allow Attached Network Routing | Default off; preserve blocking for all directly attached networks unless enabled, then allow only approved destinations. See the dedicated network-policy target. |
+
+Device caps use the private Unix management interface and certificate-bound user
+mappings. Debugging exposes counters, not raw peer output. Block Outside DNS targets
+Windows OpenVPN clients; other clients ignore the unsupported option. Broader
+client/DNS acceptance remains release work. WireGuard/authenticator controls are excluded.
 
 The screenshot's **Restrict Routing** overlaps existing Allowed destinations and
 mandatory firewall enforcement. Keep that protection rather than add a duplicate
@@ -73,7 +79,7 @@ attached-network exception.
   or unsupported values rejected; do not expose decorative controls with no effect.
 - Preserve instance-local application/restart behavior, revocation enforcement,
   private control API protection and subnet/port reservations. Include these settings
-  in planned durable daemon snapshots so offline recovery retains the same policy.
+  in durable daemon snapshots so offline recovery retains the same policy.
 - Public Endpoint and router/host port forwarding remain operator controlled.
   Advanced controls do not implicitly publish container ports or attach networks.
 

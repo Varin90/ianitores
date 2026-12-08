@@ -7,6 +7,7 @@ from django.contrib.auth import get_user_model, password_validation
 from django.core.exceptions import ValidationError
 
 from .models import Instance, VPNGroup, VPNUser
+from .options import DEFAULTS, CIPHERS, options, validate_options, pools, overlaps
 
 
 def network(value):
@@ -20,26 +21,35 @@ def network(value):
 
 
 def validate_configuration(config):
+    try:
+        validate_options(config)
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from None
     subnet = network(config["subnet"])
     if not any(subnet.subnet_of(ipaddress.IPv4Network(n)) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")) or not 16 <= subnet.prefixlen <= 28:
         raise ValidationError("VPN subnet must be RFC 1918 private IPv4, /16 through /28.")
     low, high = map(int, settings.ALLOWED_UDP_PORTS.split("-"))
     if not low <= config["port"] <= high:
-        raise ValidationError(f"UDP port must be in the published range {low}-{high}.")
+        raise ValidationError(f"Port must be in the published range {low}-{high}; publish the selected protocol in Docker.")
     if not 1 <= config["max_clients"] <= min(1024, subnet.num_addresses - 3):
         raise ValidationError("Client limit exceeds subnet capacity.")
     if len(config["allowed_destinations"]) > 32 or len(config["dns_servers"]) > 4:
         raise ValidationError("Use at most 32 destinations and four DNS servers.")
     for dest in config["allowed_destinations"]:
-        route = network(dest)
-        if route.prefixlen == 0 or route.overlaps(subnet) or any(route.overlaps(ipaddress.IPv4Network(n)) for n in ("0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/3")):
+        try:
+            route = ipaddress.ip_network(dest, strict=True)
+        except (ValueError, TypeError):
+            raise ValidationError('Enter a canonical destination network.') from None
+        if str(route) != dest or (route.version == 6 and not config.get('enable_ipv6', False)):
+            raise ValidationError('IPv6 destinations require Enable IPv6.')
+        if route.prefixlen == 0 or any(overlaps(route, p) for p in pools(config)) or any(overlaps(route, ipaddress.ip_network(n)) for n in ("0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/3", '::/128', '::1/128', 'fe80::/10', 'ff00::/8')):
             raise ValidationError("Destinations must exclude the VPN subnet, default route and special-use ranges.")
     for dns in config["dns_servers"]:
         try:
-            addr = ipaddress.IPv4Address(dns)
+            addr = ipaddress.ip_address(dns)
         except ValueError:
             raise ValidationError("DNS servers must be IPv4 addresses.") from None
-        if str(addr) != dns or not any(addr in network(n) for n in config["allowed_destinations"]):
+        if str(addr) != dns or not any(addr.version == ipaddress.ip_network(n).version and addr in ipaddress.ip_network(n) for n in config["allowed_destinations"]):
             raise ValidationError("DNS servers must lie within an approved destination.")
     keepalive = config["keepalive"]
     if not 5 <= keepalive["interval"] <= 120 or not 15 <= keepalive["timeout"] <= 600 or keepalive["timeout"] < 3 * keepalive["interval"]:
@@ -52,11 +62,52 @@ class InstanceForm(forms.Form):
     endpoint = forms.CharField(max_length=253, help_text="Public hostname or IPv4 address used by VPN clients.")
     port = forms.IntegerField(min_value=1024, max_value=65535, initial=1194)
     subnet = forms.CharField(initial="10.88.0.0/24")
-    allowed_destinations = forms.CharField(required=False, widget=forms.Textarea(attrs={"rows": 3}), help_text="One IPv4 CIDR per line. Empty means no forwarded access.")
-    dns_servers = forms.CharField(required=False, help_text="IPv4 addresses, separated by spaces. Must be within approved destinations.")
+    allowed_destinations = forms.CharField(required=False, widget=forms.Textarea(attrs={"rows": 3}), help_text="One destination CIDR per line. Empty means no forwarded access. IPv6 requires Enable IPv6.")
+    dns_servers = forms.CharField(required=False, help_text="Addresses separated by spaces, within approved destinations.")
     max_clients = forms.IntegerField(min_value=1, max_value=1024, initial=32)
     keepalive_interval = forms.IntegerField(min_value=5, max_value=120, initial=10)
     keepalive_timeout = forms.IntegerField(min_value=15, max_value=600, initial=60)
+    protocol = forms.ChoiceField(choices=[('udp', 'UDP'), ('tcp', 'TCP')], initial='udp', help_text='Publish this protocol and port on the Docker host. Existing profiles may need reimporting.')
+    bind_address = forms.GenericIPAddressField(protocol='IPv4', required=False, help_text='Local address inside the daemon container; empty listens on all IPv4 interfaces.')
+    enable_ipv6 = forms.BooleanField(required=False, help_text='Uses a stable private /64 derived from the IPv4 pool. Configure IPv6 forwarding and reachable destinations on the host.')
+    dh_param_bits = forms.TypedChoiceField(coerce=int, initial=0, choices=[(0, 'Automatic (ECDHE)'), (2048, '2048'), (3072, '3072'), (4096, '4096')], help_text='Finite-field TLS group size. Changing this requires updated client profiles.')
+    encryption_cipher = forms.ChoiceField(initial='default', choices=[('default', 'Automatic negotiation'), *[(c, c) for c in CIPHERS]])
+    hash_algorithm = forms.ChoiceField(initial='default', choices=[('default', 'Default'), ('SHA256', 'SHA-256'), ('SHA384', 'SHA-384'), ('SHA512', 'SHA-512')], help_text='Enables control-channel tls-auth with this digest. Changing it requires new profiles; GCM authenticates data independently.')
+    dns_search_domain = forms.CharField(max_length=253, required=False)
+    tunnel_mtu = forms.IntegerField(min_value=576, max_value=1500, required=False, label='Tunnel MTU')
+    mss_mtu = forms.IntegerField(min_value=576, max_value=1500, required=False, label='MSS MTU', help_text='TCP payload segment adjustment; requires UDP transport.')
+    fragment_mtu = forms.IntegerField(min_value=576, max_value=1500, required=False, label='Fragment MTU', help_text='Requires UDP transport.')
+    allow_multiple_devices = forms.BooleanField(required=False, initial=True)
+    max_devices = forms.IntegerField(min_value=1, max_value=1024, required=False, help_text='Simultaneous devices per VPN user; empty means no additional limit.')
+    debug_output = forms.BooleanField(required=False, label='Enable Debugging Output', help_text='Collects bounded diagnostic counts; raw output containing peer information is never logged.')
+    block_outside_dns = forms.BooleanField(required=False, label='Block Outside DNS', help_text='Windows OpenVPN clients only; configured DNS must be reachable through the VPN.')
+    inter_client_routing = forms.BooleanField(required=False)
+    multihome = forms.BooleanField(required=False, help_text='UDP only.')
+    allow_attached_network_routing = forms.BooleanField(required=False, label='Allow Attached Network Routing', help_text='Permit approved destinations on networks directly attached to the daemon. Off by default.')
+
+    def __init__(self, data=None, *args, **kwargs):
+        initial = kwargs.get('initial', {})
+        if data is not None:
+            data = data.copy()
+            complete = data.get('_advanced_present') == '1'
+            for name, default in DEFAULTS.items():
+                if name not in data and not (complete and type(default) is bool):
+                    value = initial.get(name, default)
+                    if value is not None:
+                        data[name] = value
+        super().__init__(data, *args, **kwargs)
+
+    @property
+    def basic_fields(self):
+        return [self[name] for name in self.fields if name not in DEFAULTS]
+
+    @property
+    def advanced_fields(self):
+        return [self[name] for name in DEFAULTS]
+
+    @property
+    def advanced_errors(self):
+        return any(name in self.errors for name in DEFAULTS) or bool(self.non_field_errors())
 
     def clean_endpoint(self):
         value = self.cleaned_data["endpoint"]
@@ -66,12 +117,13 @@ class InstanceForm(forms.Form):
 
     def clean(self):
         data = super().clean()
-        required = ("port", "subnet", "max_clients", "keepalive_interval", "keepalive_timeout")
+        required = ("port", "subnet", "max_clients", "keepalive_interval", "keepalive_timeout", *DEFAULTS)
         if all(k in data for k in required):
             config = {"port": data["port"], "subnet": data["subnet"], "max_clients": data["max_clients"],
                       "allowed_destinations": list(dict.fromkeys(re.split(r"[\s,]+", data.get("allowed_destinations", "").strip()))) if data.get("allowed_destinations") else [],
                       "dns_servers": list(dict.fromkeys(re.split(r"[\s,]+", data.get("dns_servers", "").strip()))) if data.get("dns_servers") else [],
-                      "keepalive": {"interval": data["keepalive_interval"], "timeout": data["keepalive_timeout"]}}
+                      "keepalive": {"interval": data["keepalive_interval"], "timeout": data["keepalive_timeout"]},
+                      **{name: data[name] for name in DEFAULTS}}
             validate_configuration(config)
             data["configuration"] = config
         return data
@@ -80,7 +132,7 @@ class InstanceForm(forms.Form):
     def for_instance(cls, instance, data=None):
         c = instance.configuration
         return cls(data=data, initial={"name": instance.name, "description": instance.description, "endpoint": instance.endpoint,
-                   **c, "allowed_destinations": "\n".join(c["allowed_destinations"]), "dns_servers": " ".join(c["dns_servers"]),
+                   **c, **options(c), "allowed_destinations": "\n".join(c["allowed_destinations"]), "dns_servers": " ".join(c["dns_servers"]),
                    "keepalive_interval": c["keepalive"]["interval"], "keepalive_timeout": c["keepalive"]["timeout"]})
 
 

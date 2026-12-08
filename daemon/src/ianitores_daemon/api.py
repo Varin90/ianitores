@@ -53,9 +53,12 @@ def application(supervisor):
             async with asyncio.timeout(15):
                 return await handler(request)
         except Conflict as exc:
-            return web.json_response({"error": str(exc)}, status=409)
-        except (Invalid, json.JSONDecodeError, UnicodeDecodeError, RecursionError, TypeError, ValueError):
-            return web.json_response({"error": "Invalid request or configuration"}, status=422)
+            return web.json_response({"error": str(exc), 'code': 'snapshot_conflict'}, status=409)
+        except Invalid as exc:
+            return web.json_response({'error': 'Configuration rejected', 'code': exc.code,
+                                      'instance_id': exc.instance_id}, status=503 if exc.code == 'storage_unavailable' else 422)
+        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError, TypeError, ValueError):
+            return web.json_response({"error": "Invalid request or configuration", 'code': 'invalid_configuration'}, status=422)
         except TimeoutError:
             return web.json_response({"error": "Request deadline exceeded; retry idempotently"}, status=504)
         except web.HTTPException:

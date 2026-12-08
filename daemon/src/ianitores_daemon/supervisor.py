@@ -15,6 +15,8 @@ from . import pki
 from .bundles import unpack
 from .config import Conflict, Invalid, fields, instance_id, integer, interface, ipv4_network
 from .openvpn import materialize
+from .options import pools, overlaps, device_limit
+from .state import SnapshotStore, canonical
 
 LOG = logging.getLogger(__name__)
 
@@ -33,6 +35,8 @@ class Instance:
         self.started = 0
         self.signature = None
         self.observed_at = None
+        self.admission = None
+        self.diagnostics = {'output_bytes': 0, 'output_lines': 0, 'denied_connections': 0}
 
 
 class Supervisor:
@@ -50,19 +54,33 @@ class Supervisor:
         self.task = None
         self.closing = False
         self.last_tick = time.monotonic()
+        self.store = SnapshotStore(settings.state or settings.work.parent / 'accepted',
+                                   settings.client_id + ':' + settings.peer_token)
 
-    def reservations(self, ident, body, desired):
+    def reservations(self, ident, body, desired, restoring=False):
         if body["desired_state"] == "deleted":
             return
         config = body["config"]
-        self.network.validate(config)
+        if not restoring:
+            try:
+                self.network.validate(config)
+            except Invalid as exc:
+                old = self.desired.get(ident)
+                disabling = (old and old.get('config') and not config.get('allow_attached_network_routing', False)
+                             and (old['config'].get('allow_attached_network_routing', False) or old == body))
+                if exc.code != 'attached_network_routing_disabled' or not disabling:
+                    raise
+                # Commit an explicit disable even if old routes conflict. Runtime
+                # validation then stops the VPN; retaining the formerly enabled
+                # generation on disk would restore unintended access after restart.
         for other, value in desired.items():
             if other == ident or value["desired_state"] == "deleted":
                 continue
             c = value["config"]
-            if config["port"] == c["port"] or interface(other) == interface(ident) or ipv4_network(config["subnet"]).overlaps(ipv4_network(c["subnet"])):
+            if config["port"] == c["port"] or interface(other) == interface(ident) or any(overlaps(a, b) for a in pools(config) for b in pools(c)):
                 raise Conflict("Port, interface or subnet already reserved")
-            if any(ipv4_network(n).overlaps(ipv4_network(c["subnet"])) for n in config["allowed_destinations"]) or any(ipv4_network(n).overlaps(ipv4_network(config["subnet"])) for n in c["allowed_destinations"]):
+            import ipaddress
+            if any(overlaps(ipaddress.ip_network(n), p) for n in config['allowed_destinations'] for p in pools(c)) or any(overlaps(ipaddress.ip_network(n), p) for n in c['allowed_destinations'] for p in pools(config)):
                 raise Conflict("Destinations overlap another VPN instance")
 
     def report(self):
@@ -70,14 +88,22 @@ class Supervisor:
                 "controller_id": self.controller_id,
                 "instances": [self.status(i) for i in self.desired]}
 
-    async def accept_snapshot(self, snapshot):
+    async def restore(self):
+        saved = self.store.load()
+        if saved is not None:
+            await self.accept_snapshot({**saved, 'boot_id': self.boot_id}, restoring=True)
+
+    async def accept_snapshot(self, snapshot, restoring=False):
         fields(snapshot, ("boot_id", "controller_id", "sequence", "instances"))
         instance_id(snapshot["controller_id"])
         integer(snapshot["sequence"], 1, 2**53 - 1)
         if not isinstance(snapshot["instances"], list) or len(snapshot["instances"]) > 256:
             raise Invalid("Snapshot capacity exceeded")
-        digest = hashlib.sha256(json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        content = {k: v for k, v in snapshot.items() if k != 'boot_id'}
+        digest = hashlib.sha256(canonical(content)).hexdigest()
         async with self.lock:
+            if self.closing:
+                raise Invalid('Daemon is stopping; no further state accepted', 'storage_unavailable')
             if snapshot["boot_id"] != self.boot_id:
                 raise Conflict("Stale daemon session; rediscover status")
             if self.controller_id not in (None, snapshot["controller_id"]):
@@ -104,9 +130,20 @@ class Supervisor:
             if sum(v["desired_state"] != "deleted" for v in desired.values()) > 16:
                 raise Invalid("At most 16 active instances")
             for ident, body in desired.items():
-                self.reservations(ident, body, desired)
-            # No awaits after validation: commit the whole authoritative snapshot
-            # in memory. An ACK is valid only for this boot, never durable storage.
+                try:
+                    self.reservations(ident, body, desired, restoring)
+                except Invalid as exc:
+                    exc.instance_id = ident
+                    raise
+            if not restoring:
+                try:
+                    self.store.commit(content)
+                except OSError:
+                    # A directory fsync can fail after rename. Stop rather than
+                    # continue under an uncertain durable/in-memory generation.
+                    self.closing = True
+                    raise Invalid('Snapshot storage unavailable; daemon stopped', 'storage_unavailable') from None
+            # Complete generation is on disk before either memory publication or ACK.
             self.desired, self.files = desired, files
             self.sequence, self.controller_id = snapshot["sequence"], snapshot["controller_id"]
             self.snapshot_hash = digest
@@ -124,11 +161,14 @@ class Supervisor:
         return {"id": ident, "desired_state": body["desired_state"], "observed_state": item.observed,
                 "accepted_revision": body["revision"], "applied_revision": item.applied,
                 "error": item.error, "restart_attempts": item.failures,
-                "observed_at": item.observed_at}
+                "observed_at": item.observed_at,
+                'diagnostics': dict(item.diagnostics) if body.get('config', {}).get('debug_output', False) else None}
 
-    async def drain(self, proc, ready):
+    async def drain(self, proc, ready, counters):
         tail = b""
         while chunk := await proc.stdout.read(4096):
+            counters['output_bytes'] = min(2**53 - 1, counters['output_bytes'] + len(chunk))
+            counters['output_lines'] = min(2**53 - 1, counters['output_lines'] + chunk.count(b'\n'))
             tail = (tail + chunk)[-8192:]
             if b"Initialization Sequence Completed" in tail:
                 ready.set()
@@ -155,6 +195,10 @@ class Supervisor:
             if item.reader:
                 await item.reader
             item.process = None
+        if item.admission:
+            item.admission.cancel()
+            await asyncio.gather(item.admission, return_exceptions=True)
+            item.admission = None
         await self.network.remove(ident)
         (self.settings.runtime / (ident + ".sock")).unlink(missing_ok=True)
         item.observed = "stopped"
@@ -190,11 +234,16 @@ class Supervisor:
             return
         try:
             pki.check(body["config"]["pki"])
-        except Invalid:
+            self.network.validate(body['config'])
+        except Invalid as exc:
             if item.observed != "failed" or item.process:
-                await self.fail(ident, item, "Trust material invalid or expired")
+                await self.fail(ident, item, 'Attached network routing disabled; remove conflicting destinations to run' if exc.code == 'attached_network_routing_disabled' else "Trust or current network policy invalid; check expiry and attached networks")
             return
         if item.process:
+            if item.admission and item.admission.done():
+                # Losing admission must never leave unmanaged connections alive.
+                await self.fail(ident, item, 'Device admission unavailable')
+                return
             if item.process.returncode is not None or (item.reader.done() and item.reader.exception()):
                 await self.fail(ident, item, "OpenVPN exited unexpectedly")
             elif item.ready.is_set():
@@ -215,15 +264,26 @@ class Supervisor:
             item.process = await asyncio.create_subprocess_exec(
                 "/usr/sbin/openvpn", "--config", str(path), cwd=str(path.parent), stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT, start_new_session=True)
-            item.reader = asyncio.create_task(self.drain(item.process, item.ready))
+            item.reader = asyncio.create_task(self.drain(item.process, item.ready, item.diagnostics))
+            if device_limit(body['config']) is not None:
+                from .admission import manage
+                item.admission = asyncio.create_task(manage(self.settings.runtime / (ident + '.sock'),
+                    body['config'], item.process, item.diagnostics))
             item.started = time.monotonic()
             item.observed = "starting"
         except Exception:
             await self.fail(ident, item, "OpenVPN launch or firewall setup failed")
 
     async def run(self):
+        discovered = 0
         try:
             while not self.closing:
+                if hasattr(self.network, 'discover') and time.monotonic() - discovered > 5:
+                    try:
+                        await self.network.discover()
+                    except Exception:
+                        self.network.discovery_error = True
+                    discovered = time.monotonic()
                 async with self.lock:
                     for ident, body in self.desired.items():
                         await self.reconcile(ident, body)

@@ -7,7 +7,18 @@
 </div>
 <section class="panel form-panel">
 <form method="post">
-{% csrf_token %}{{ form.as_p }}<div class="actions">
+{% csrf_token %}
+{% if form.advanced_fields %}
+{{ form.non_field_errors }}
+{% for field in form.basic_fields %}<p>{{ field.errors }}{{ field.label_tag }} {{ field }}{% if field.help_text %}<span class="helptext" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</span>{% endif %}</p>{% endfor %}
+<input type="hidden" name="_advanced_present" value="1">
+<details class="advanced-options"{% if form.advanced_errors %} open{% endif %}>
+<summary class="button">Advanced Options</summary>
+<div class="advanced-fields">
+{% for field in form.advanced_fields %}<p>{{ field.errors }}{{ field.label_tag }} {{ field }}{% if field.help_text %}<span class="helptext" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</span>{% endif %}</p>{% endfor %}
+</div></details>
+{% else %}{{ form.as_p }}{% endif %}
+<div class="actions">
 <button class="primary" type="submit">Save changes</button>
 <a class="button" href="{% url 'instances' %}">Cancel</a>
 </div>

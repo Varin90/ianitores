@@ -1,4 +1,4 @@
-# Apache/Django webapp with supervised controller and stateless Python daemon.
+# Apache/Django webapp with supervised controller and durable Python daemon.
 name: ianitores
 
 services:
@@ -62,6 +62,8 @@ services:
       - /dev/net/tun:/dev/net/tun
     sysctls:
       net.ipv4.ip_forward: "1"
+      net.ipv6.conf.all.forwarding: "1"
+      net.ipv6.conf.all.disable_ipv6: "0"
     environment:
       IANITORES_INIT_TOKEN: ${IANITORES_INIT_TOKEN:?Set IANITORES_INIT_TOKEN}
       IANITORES_DAEMON_ID: ${IANITORES_DAEMON_ID:-}
@@ -74,6 +76,7 @@ services:
     # VPN traffic only. The daemon API has no published host port.
     ports:
       - "${IANITORES_VPN_BIND:-0.0.0.0}:1194-1203:1194-1203/udp"
+      - "${IANITORES_VPN_BIND:-0.0.0.0}:1194-1203:1194-1203/tcp"
     tmpfs:
       - /tmp:size=16m,mode=1777
       - /run/ianitores:size=32m,mode=0700

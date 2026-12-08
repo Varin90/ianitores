@@ -9,6 +9,7 @@ import ssl
 import threading
 from urllib.parse import urlsplit
 import urllib.request
+import urllib.error
 import uuid
 
 from django.conf import settings
@@ -18,6 +19,23 @@ from django.utils import timezone
 from . import bundles
 from .models import ControllerState, Instance, Daemon
 from .services import lock
+
+DELIVERY_ERRORS = {
+    'attached_network_routing_disabled': 'Attached destination blocked. Enable Allow Attached Network Routing or remove the overlapping destination.',
+    'subnet_overlap': 'VPN client subnet overlaps a network attached to the daemon. Choose a different VPN subnet.',
+    'bind_address_unavailable': 'Bind Address is not assigned to the daemon. Use its local address or leave this field empty.',
+    'invalid_configuration': 'Daemon rejected the generated configuration. Check advanced settings, profiles and certificate validity.',
+    'snapshot_conflict': 'Daemon rejected stale or conflicting state. Check revisions, session and database recovery history.',
+    'database_behind': 'Database history is behind the daemon. Explicit recovery is required; history was not overwritten.',
+    'storage_unavailable': 'Daemon could not commit its state to disk and stopped. Check storage and restart after resolving the error.',
+}
+
+
+class DeliveryError(ValueError):
+    def __init__(self, code, instance_id=None):
+        self.message = DELIVERY_ERRORS.get(code, DELIVERY_ERRORS['invalid_configuration'])
+        self.instance_id = instance_id
+        super().__init__(self.message)
 
 
 class Transport:
@@ -45,7 +63,20 @@ class Transport:
         request = urllib.request.Request(settings.DAEMON_URL + path,
                   data=json.dumps(body).encode() if body is not None else None,
                   headers={"Content-Type": "application/json", 'Authorization': 'Bearer ' + self.token}, method="PUT" if body is not None else "GET")
-        with self.client.open(request, timeout=10) as response:
+        try:
+            response = self.client.open(request, timeout=10)
+        except urllib.error.HTTPError as error:
+            if error.code not in (409, 422, 503):
+                raise
+            try:
+                detail = json.loads(error.read(4097))
+                ident = detail.get('instance_id')
+                if ident is not None:
+                    ident = str(uuid.UUID(ident))
+                raise DeliveryError(detail.get('code'), ident) from None
+            except (json.JSONDecodeError, TypeError, AttributeError):
+                raise DeliveryError('invalid_configuration') from None
+        with response:
             raw = response.read(256 * 1024 + 1)
             if len(raw) > 256 * 1024:
                 raise ValueError("Oversized daemon response")
@@ -66,7 +97,7 @@ def snapshot(status):
         raise ValueError("Controller identity mismatch")
     if type(status["sequence"]) is not int or status["sequence"] > state.sequence:
         # Never silently fast-forward a restored database over live revocations.
-        raise ValueError("Database sequence is behind daemon; recovery required")
+        raise DeliveryError('database_behind')
     state.sequence += 1
     state.save()
     instances = []
@@ -95,16 +126,20 @@ def observe(report, sent):
         Instance.objects.filter(pk=item["id"]).update(
             observed_state=item["observed_state"], applied_revision=item["applied_revision"],
             accepted_revision=item["accepted_revision"], daemon_boot_id=report["boot_id"],
-            runtime_error=item["error"] or "", observed_at=datetime.fromisoformat(item["observed_at"]) if item["observed_at"] else None)
+            runtime_error=item["error"] or "", diagnostics=item.get('diagnostics') or {},
+            observed_at=datetime.fromisoformat(item["observed_at"]) if item["observed_at"] else None)
 
 
 @transaction.atomic
-def unavailable():
+def unavailable(error=None):
     lock()
     state, _ = ControllerState.objects.get_or_create(pk=1)
-    state.error = "Daemon synchronization failed; check control TLS, connectivity and database recovery state."
+    state.error = error.message if isinstance(error, DeliveryError) else "Daemon synchronization failed; check control TLS, connectivity and database recovery state."
     state.save()
     Instance.objects.update(observed_state="unknown", applied_revision=None, accepted_revision=None)
+    if isinstance(error, DeliveryError):
+        affected = Instance.objects.filter(pk=error.instance_id) if error.instance_id else Instance.objects.all()
+        affected.update(runtime_error=error.message)
 
 
 def tick(transport):
@@ -121,7 +156,7 @@ def run():
         try:
             close_old_connections()
             tick(Transport())
-        except Exception:
+        except Exception as error:
             # Exception bodies may contain private bundle data or credentials.
-            unavailable()
+            unavailable(error)
         stopped.wait(2)

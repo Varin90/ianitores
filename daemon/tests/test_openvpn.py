@@ -102,10 +102,11 @@ class RealOpenVPNTests(unittest.IsolatedAsyncioTestCase):
                             supervisor.instances[ident].process is not process and supervisor.status(ident)["observed_state"] == "running", 15)
                 await supervisor.close()
                 supervisor = Supervisor(settings, network)
+                await supervisor.restore()
                 supervisor.task = asyncio.create_task(supervisor.run())
-                self.assertEqual(supervisor.desired, {})
-                await deliver(supervisor, ident, body)
+                self.assertTrue(supervisor.desired[ident] == body)
                 await until(lambda: supervisor.status(ident)["observed_state"] == "running", 25)
+                await client_connect()
                 updated = copy.deepcopy(body)
                 updated["revision"] = 2
                 updated["config"]["pki"]["crl"] = authority.crl([client_cert.serial_number])

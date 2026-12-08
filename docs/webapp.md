@@ -6,62 +6,47 @@ separate application server or worker container is required. The interface follo
 the approved dark design and ghostlike Roman doorway logo.
 
 The supervised controller delivers database-owned bundles over private mutual TLS
-to the stateless daemon. The UI records accepted/applied revisions and observed
+to the daemon's durable accepted-state replica. The UI records accepted/applied revisions and observed
 states for the current daemon boot. See [API v2](api/daemon-v2.md) for snapshot,
 resynchronization and backup recovery rules. The complete pipeline is exercised
 with actual Apache forms, generated client profiles and OpenVPN traffic.
 
 ## First local setup
 
-From the repository root in PowerShell, with the existing Docker Engine:
+Use the existing Docker Engine from the repository root. Supply and preserve
+IANITORES_MAIN_SECRET and IANITORES_INIT_TOKEN in deployment ENV before these commands.
+Each is an independent canonical URL-safe base64 encoding of 32 random bytes;
+MAIN_SECRET is management-only, INIT_TOKEN is shared for first enrollment.
 
 ```powershell
 docker compose -f dockers/compose.yaml build
-$webSecrets = Join-Path (Get-Location) 'agents_files/runtime/secrets'
-New-Item -ItemType Directory -Force $webSecrets | Out-Null
-docker run --rm --user 0:0 --network none --mount "type=bind,source=$webSecrets,target=/secrets" ianitores-webapp:development init-secrets --directory /secrets --hostname localhost
-# Provision dedicated control certificates as described in docs/daemon.md before Compose commands.
 docker compose -f dockers/compose.yaml run --rm --no-deps webapp bootstrap-admin --username admin
-docker compose -f dockers/compose.yaml up -d webapp openvpn
+docker compose -f dockers/compose.yaml up -d webapp
+# Register daemon in Administration, then supply its ID and public HTTPS trust in deployment ENV.
+docker compose -f dockers/compose.yaml up -d openvpn
 ```
 
-The bootstrap command prompts for a password of at least 12 characters and applies
-Django's password validation. No default administrator/password is shipped. A
-`--password-file` option supports explicitly mounted automation secrets; never
-pass a password directly on the command line. Bootstrap refuses to create another
-administrator once one exists; additional accounts are managed in Administration.
+The administrator command prompts for a password of at least 12 characters with
+Django validation. No default administrator/password is shipped. Automation may use
+an explicitly mounted --password-file; do not put passwords in command arguments.
+After the first administrator, manage accounts in Administration.
 
-Open `https://localhost:8443`. Both components are started; no VPN runs until requested.
-The initial UI contains no demonstration accounts, instances or fabricated live
-metrics. Create an instance to see its generated configuration, then add VPN users
-and groups to grant access and issue device profiles.
+The DB vault generates browser/control TLS and exports private runtime files with
+directory0700/file0600 permissions. External browser/daemon TLS pair mounts are not
+required. Trust the generated public browser CA explicitly; TLS verification stays
+enabled. See [deployment](deployment.md) for daemon enrollment ID/trust inputs.
 
-`init-secrets` creates exactly these files and refuses to overwrite an existing set:
+Open https://localhost:8443. There are no demonstration accounts or VPN instances.
+Create an instance, VPN users and group grants, then issue separate device profiles.
+Ten basic fields stay visible; Advanced Options is collapsed by default.
 
-- `data-encryption.key`: 32 raw random bytes, not text/base64. Required to decrypt
-  persistent PKI/bundles and derive the separate Django signing key.
-- `webapp-server.crt` and `webapp-server.key`: a 30-day self-signed development
-  browser certificate/key for the chosen hostname. Supply trusted browser TLS
-  certificates for a production deployment. Local trust is an operator decision;
-  the application and healthcheck do not disable certificate verification.
-
-When run as root, provisioning assigns directory/files to UID/GID 10001, with
-directory mode 0700 and file mode 0600. This supports Linux file-backed Compose
-secret mounts; Docker Desktop additionally uses Windows filesystem access rules.
-If provisioning manually, ensure UID 10001 can read its assigned secrets, and keep
-CA signing keys/control credentials separate. The webapp mounts its browser TLS pair, data key, control CA and client TLS pair.
-It does not mount the daemon server key or control CA signing key.
-
-The named webapp_data volume is initialized for UID 10001 by the Dockerfile.
-The running container needs no capabilities, uses a read-only root and writable
-`/tmp` and `/run/ianitores` tmpfs mounts. Apache/mod_wsgi runs as UID 10001, serves
-HTTPS on 8443, and serves `/static/` directly. Its loopback-only HTTP listener on
-127.0.0.1:8080 permits only `/health/`; the same path is denied on browser HTTPS.
-Health checks migrated database tables through Apache/Django, independently of
-the daemon. Apache owns WSGI lifecycle. The Python entrypoint supervises Apache and the
-controller together; an unexpected exit of either stops the container for restart. Docker init forwards signals and reaps children. Startup runs migrations
-and clears expired sessions/throttle records before starting Apache.
-
+SQLite uses the named webapp_data volume owned by UID10001. Apache/mod_wsgi runs
+without capabilities on a read-only root, with /tmp and /run/ianitores tmpfs.
+HTTPS is 8443; loopback8080 health checks traverse Apache/Django and migrated DB
+independently of daemon connectivity. Startup initializes credentials and migrations.
+The parent supervises Apache/controller and exits if either fails; Docker init
+forwards signals and reaps children. Private runtime files are reconstructed from
+DB credentials on restart. The daemon has no management DB or MAIN_SECRET access.
 ## Database selection
 
 SQLite is the default, at `/var/lib/ianitores/ianitores.sqlite3`, on webapp_data.
@@ -80,7 +65,7 @@ docker compose -f dockers/compose.yaml -f dockers/compose.mysql.yaml up -d webap
 
 Existing SQLite data is not transferred by changing the driver. Database transfer
 remains future work. Back up the database consistently and preserve the external
-data key separately: neither the database nor generated files can replace a lost
+MAIN_SECRET separately: neither the database nor generated files can replace a lost
 encryption key. For SQLite, stop writes or use SQLite's backup API; do not copy a
 database while ignoring its live journals. Restore/upgrade rehearsals remain part
 of release acceptance.
@@ -109,7 +94,7 @@ Administrators cannot disable/demote themselves. CLI password recovery uses Djan
 
 ## Generated files and PKI
 
-Creating an instance validates its endpoint, published UDP port, RFC 1918 subnet,
+Creating an instance validates its endpoint, published UDP/TCP port, RFC 1918 subnet,
 destination/DNS policy, client limit and keepalive. Port/subnet/interface and
 cross-instance destination collisions are checked under one database mutation
 lock. Instances start with desired `stopped`, observed `unknown`. User-facing
@@ -122,10 +107,12 @@ encrypted runtime files. The files are:
 
 | File | Content |
 | --- | --- |
-| `server.conf` | Typed OpenVPN UDP/IPv4 TUN options and relative PKI paths |
+| `server.conf` | Typed OpenVPN UDP/TCP TUN options, optional IPv6 and relative PKI paths |
 | `ca.crt` | Per-instance public issuing CA certificate |
 | `server.crt`, `server.key` | Server-auth certificate and private key |
 | `crl.pem` | Signed full CRL, retaining every revoked device serial |
+| `dh.pem` | Optional finite-field DH parameters when explicitly configured |
+| `tls-auth.key` | Optional private control-channel authentication key for explicit digest selection |
 
 The version 1 manifest records bundle version, instance UUID, revision, desired state,
 restart ID, network policy and each file's name/size/SHA-256/mode/private flag.
@@ -196,8 +183,9 @@ silently replacing encryption identities; local data is never automatically dele
 `webapp/tests/bootstrap_probe.py` runs inside the image to exercise actual Apache
 HTTPS bootstrap/restart, lost-runtime reconstruction, rejected secrets/hostname
 changes, private file modes, concurrent bootstrap and clean shutdown. Vault
-tests are included in the normal `control` suite. Enrollment and persistent pairing are implemented for the single configured daemon. Durable VPN snapshots,
-multi-daemon delivery and lifecycle renewal remain unfinished stages.
+tests are included in the normal `control` suite. Enrollment, persistent pairing and
+durable offline VPN snapshots are implemented for the single configured daemon.
+Multi-daemon delivery and lifecycle renewal remain unfinished stages.
 
 ### Other deployment settings
 

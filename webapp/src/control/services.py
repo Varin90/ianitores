@@ -2,6 +2,8 @@
 
 import ipaddress
 import uuid
+import subprocess
+import os
 
 from cryptography import x509
 from django.contrib.auth import get_user_model
@@ -14,6 +16,7 @@ from . import bundles, pki
 from .crypto import decrypt, encrypt
 from .forms import validate_configuration
 from .models import AuditEvent, ControlLock, DeviceCertificate, Instance, VPNUser
+from .options import options, CIPHERS, pools, overlaps, device_limit
 
 
 def lock():
@@ -33,9 +36,9 @@ def check_reservations(instance):
     subnet = ipaddress.IPv4Network(config["subnet"])
     for other in active:
         net = ipaddress.IPv4Network(other.configuration["subnet"])
-        if config["port"] == other.port or subnet.overlaps(net) or str(instance.id).replace("-", "")[:12] == str(other.id).replace("-", "")[:12]:
+        if config["port"] == other.port or any(overlaps(a, b) for a in pools(config) for b in pools(other.configuration)) or str(instance.id).replace("-", "")[:12] == str(other.id).replace("-", "")[:12]:
             raise ValidationError("Port, interface or VPN subnet is already reserved.")
-        if any(ipaddress.IPv4Network(n).overlaps(net) for n in config["allowed_destinations"]) or any(ipaddress.IPv4Network(n).overlaps(subnet) for n in other.configuration["allowed_destinations"]):
+        if any(overlaps(ipaddress.ip_network(n), p) for n in config['allowed_destinations'] for p in pools(other.configuration)) or any(overlaps(ipaddress.ip_network(n), p) for n in other.configuration['allowed_destinations'] for p in pools(config)):
             raise ValidationError("An approved destination overlaps another VPN instance.")
     if instance._state.adding and Instance.objects.count() >= 256:
         raise ValidationError("At most 256 instance identities including tombstones are supported.")
@@ -45,6 +48,16 @@ def check_reservations(instance):
 
 def save_revision(instance, renew_crl=False):
     material = decrypt(instance.encrypted_pki)
+    if instance.configuration.get('hash_algorithm', 'default') != 'default' and 'tls_auth' not in material:
+        raw = os.urandom(256).hex()
+        material['tls_auth'] = '-----BEGIN OpenVPN Static key V1-----\n' + '\n'.join(raw[i:i+32] for i in range(0, len(raw), 32)) + '\n-----END OpenVPN Static key V1-----\n'
+        instance.encrypted_pki = encrypt(material)
+    bits = instance.configuration.get('dh_param_bits', 0)
+    if bits and material.get('dh_param_bits') != bits:
+        result = subprocess.run(['/usr/bin/openssl', 'genpkey', '-genparam', '-algorithm', 'DH',
+                                 '-pkeyopt', f'group:ffdhe{bits}'], capture_output=True, timeout=20, check=True)
+        material.update(dh_params=result.stdout.decode('ascii'), dh_param_bits=bits)
+        instance.encrypted_pki = encrypt(material)
     if renew_crl:
         revoked = instance.devices.filter(revoked_at__isnull=False).values_list("serial", "revoked_at")
         material["crl"], instance.crl_expires = pki.crl(material, revoked, instance.revision)
@@ -143,10 +156,27 @@ def issue_profile(actor, instance_id, user, label):
     cert, client_key = pki.issue(ca, key, "device-" + str(device.id))
     device.serial, device.certificate, device.expires_at = format(cert.serial_number, "x"), pki.pem(cert), cert.not_valid_after_utc
     device.save()
-    config = ["client", "dev tun", "proto udp4", f"remote {instance.endpoint} {instance.configuration['port']}",
+    c = instance.configuration
+    o = options(c)
+    cipher = ':'.join(CIPHERS) if o['encryption_cipher'] == 'default' else o['encryption_cipher']
+    config = ["client", "dev tun", 'proto ' + ('udp4' if o['protocol'] == 'udp' else 'tcp4-client'), f"remote {instance.endpoint} {c['port']}",
               "resolv-retry infinite", "nobind", "persist-key", "persist-tun", "remote-cert-tls server",
               f"verify-x509-name server-{instance.id} name", "tls-version-min 1.2", "auth-nocache", "allow-compression no",
-              "data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305", "verb 3"]
+              'data-ciphers ' + cipher, "verb 3"]
+    if o['protocol'] == 'udp':
+        config.append('explicit-exit-notify 1')
+    if o['hash_algorithm'] != 'default':
+        config += ['auth ' + o['hash_algorithm'], 'key-direction 1', '<tls-auth>', material['tls_auth'].strip(), '</tls-auth>']
+    if o['dh_param_bits']:
+        config.append('tls-groups ffdhe' + str(o['dh_param_bits']))
+    if o['block_outside_dns']:
+        config.append('ignore-unknown-option block-outside-dns')
+    for key, directive in (('tunnel_mtu', 'tun-mtu'), ('mss_mtu', 'mssfix'), ('fragment_mtu', 'fragment')):
+        if o[key] is not None:
+            config.append(f'{directive} {o[key]}')
+    if device_limit(c) is not None:
+        instance.revision += 1
+        save_revision(instance)
     for name, content in (("ca", material["ca_cert"]), ("cert", pki.pem(cert)), ("key", pki.private(client_key))):
         config.extend([f"<{name}>", content.strip(), f"</{name}>"])
     audit(actor, "device.issued", device.id)

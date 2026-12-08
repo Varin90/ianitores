@@ -1,8 +1,9 @@
 # Daemon API v2: complete authoritative snapshots
 
 This replaces v1; `/v1/*` endpoints are no longer served. The controller runs in
-the webapp container. The daemon has no database connection or durable instance
-state. HTTPS 9443 is private; authenticate using a dedicated control CA, server
+the webapp container. The daemon has no database connection; accepted intent
+persists in its container writable layer. HTTPS 9443 is private; authenticate using
+a dedicated control CA, server
 DNS SAN `openvpn`, and client DNS SAN `ianitores-webapp`. Both parties verify TLS.
 Browser sessions and VPN client certificates do not authorize this API.
 
@@ -11,8 +12,7 @@ on every API request. This token is issued through verified HTTPS enrollment,
 stored encrypted in the management DB and saved in the daemon's private writable
 container layer. The shared init token never authorizes control requests. Initial
 enrollment and registration are described in [deployment](../deployment.md).
-The saved pairing survives ordinary restarts; desired snapshots remain boot-scoped
-until durable VPN-state recovery is implemented.
+Pairing and snapshots survive ordinary restarts; removing the container loses both.
 
 ## Status
 
@@ -31,7 +31,8 @@ until durable VPN-state recovery is implemented.
 After synchronization, `controller_id` identifies the bound controller and
 `sequence` is the latest accepted snapshot. Instance reports contain `id`,
 `desired_state`, `observed_state`, `accepted_revision`, `applied_revision`,
-`error`, `restart_attempts`, and `observed_at` (UTC ISO timestamp or null).
+`error`, `restart_attempts`, `observed_at` (UTC ISO timestamp or null), and
+`diagnostics` (bounded counters when debugging is enabled, otherwise null).
 Observations are `unknown`, `stopped`, `starting`, `running`, `stopping`, or
 `failed`. A deleted instance reports observed `stopped` after cleanup. No key,
 configuration file, certificate subject, or raw OpenVPN output is returned.
@@ -60,19 +61,27 @@ UUID), `revision` (integer 1..2^53-1), `desired_state` (`running`, `stopped`, or
 The file map contains UTF-8 strings; no archives, binary payloads or extraction.
 
 For a non-deleted instance the only filenames are `server.conf`, `ca.crt`,
-`server.crt`, `server.key`, and `crl.pem`, each at most 65536 encoded bytes.
+`server.crt`, `server.key`, and `crl.pem`, plus `dh.pem` and/or `tls-auth.key` when configured,
+each at most 65536 encoded bytes.
 Each corresponding manifest entry has exactly `name`, `bytes` (integer encoded
 size), `sha256` (hex content digest), `mode` (`0600`), and `private` (boolean,
-true only for `server.key`). No CA signing key is permitted. Deletion uses an
+true for `server.key` and `tls-auth.key`). No CA signing key is permitted. Deletion uses an
 empty map/list and null restart ID; network policy is retained for DB history
 but is not applied. Deletion is terminal for that UUID.
 
-Network policy has exactly `port`, `subnet`, `allowed_destinations`, `dns_servers`,
-`max_clients`, and `keepalive` (`interval`, `timeout`). Bounds remain deliberately
-narrow: published UDP ports, RFC1918 IPv4 /16../28 TUN, at most 32 explicit split
+Network policy requires `port`, `subnet`, `allowed_destinations`, `dns_servers`,
+`max_clients`, and `keepalive` (`interval`, `timeout`). Optional fields/defaults in
+`daemon/src/ianitores_daemon/options.py` cover protocol, binding, IPv6, DH/cipher/hash,
+search domain, MTU/MSS/fragmentation, device limits, debug, DNS blocking, inter-client,
+multihome and attached-network routing. Optional `devices` maps certificate CNs to
+user UUIDs for connection-time admission. Bounds remain deliberately narrow:
+published UDP/TCP ports, RFC1918 IPv4 /16../28 TUN and an optional derived private
+IPv6 /64, at most 32 explicit split
 destinations, four DNS addresses within those destinations, at most 1024 clients
 and subnet capacity, 5..120s keepalive interval, 15..600s timeout, at least three
-intervals. Reject special/default/overlapping/container-connected destinations,
+intervals. Reject special/default/overlapping destinations. Attached destinations
+require `allow_attached_network_routing: true`. VPN client pools must never overlap
+attached networks, regardless of that flag. Reject
 and cross-instance subnet/interface/port collisions. Stopped instances reserve
 their network resources.
 
@@ -87,54 +96,69 @@ it does not replace them with daemon-generated configurations.
 
 Validate the self-signed issuing CA, directly issued server certificate, matching
 key/purpose, and signed full CRL. CA replacement, removed revoked serials and
-regressing CRL issue times are rejected within a boot. Structurally valid expired
+regressing CRL issue times are rejected across ordinary restarts. Structurally valid expired
 trust may be accepted so an expired sibling cannot block another instance's
 revocation update; reconciliation refuses to run it and records failure.
 
 The snapshot contains every DB instance, including all tombstones. An instance
-accepted during a boot cannot subsequently be omitted. New revisions must
+accepted by this daemon cannot subsequently be omitted, including after restart. New revisions must
 increase; an identical instance retry is allowed. A higher snapshot sequence
 does not restart unchanged instances. A changed restart UUID, policy or PKI
 restarts only that instance. Applying a changed CRL disconnects its clients.
 
-All bundles, PKI and reservations validate before a single in-memory commit.
+All bundles, PKI and reservations validate before a complete generation is committed
+to disk and published in memory. An explicit transition disabling attached routing
+can commit blocked intent with conflicting old routes: runtime validation stops
+that VPN and reports the destinations to remove, preventing recovery of old access.
 Acceptance and process reconciliation share a lock. Existing VPNs continue on
 rejection; no subset of the snapshot is accepted.
 
 | Result | Meaning |
 | --- | --- |
-| 202 | Snapshot accepted in this boot; application is asynchronous |
+| 202 | Complete snapshot committed durably; application is asynchronous |
 | 200 | Exact same-sequence/content retry |
 | 409 | Wrong boot/controller, stale sequence/revision, changed retry, missing tombstone or reservation conflict |
 | 422 | Invalid bundle, policy, trust signature/regression, or JSON |
 | 413 / 415 | Oversized body / wrong content type |
 | 403 | Valid control chain but unauthorized client SAN |
-| 503 / 504 | Bounded admission/deadline reached; retry after reading status |
+| 503 / 504 | Admission/deadline reached or durable storage unavailable; inspect code/status |
 
-Acceptance is **not durable**. Never reuse an ACK or applied revision from a
-previous boot. Delayed requests carry the old boot ID and are rejected. The
-first snapshot binds a boot to one controller identity. The webapp derives that
+Acceptance is **durable in this container's writable layer**, after file/directory
+fsync and atomic replacement of one complete record. It contains files, desired
+intent, controller/sequence/revisions, tombstones and trust history, bound to saved
+owner credentials. Corrupt/missing committed state never falls back to an older
+generation. Storage failures never ACK and stop supervision when publication is
+uncertain. Canonical content ignores transport boot ID; exact retries with a new
+discovered boot remain idempotent. Never reuse an old applied observation as proof
+of running processes. Delayed old-boot requests are rejected. Controller identity
+is retained across boots. The webapp derives that
 identity from its external data key and stores increasing snapshot sequences,
 bundles, tombstones, restart intent and observations in its database. It captures
 each complete snapshot under the same DB lock as UI mutations, sends outside the
 transaction, and records only matching-session/sequence responses. Errors mark
 runtime state unknown and leave durable desired work for retry every two seconds.
+Policy failures return bounded structured `code` and optional `instance_id`. The
+webapp maps known codes to fixed safe messages for attached routing, pool overlap,
+unavailable binding, storage failure and stale database history.
 
 ## Restart and backup recovery
 
-A daemon restart starts empty. Valid local VPNs survive a controller outage;
-a restarted daemon needs the controller/database to redeliver before any starts.
+A provisioned daemon restores its committed state, validates trust/current networks
+and starts eligible VPNs without management/DB redelivery. Stopped/deleted intent
+stays stopped/deleted. Observations and processes are recomputed for the new boot.
 Expired trust always stops a running VPN, including during controller outages.
-Only restricted tmpfs holds instance files/sockets; shutdown deletes working
-files. No `daemon_data`, desired.json or daemon-volume backups are used.
+Private `/var/lib/ianitores-daemon/snapshots/snapshot.json` stores the complete
+generation, with an initialized marker to detect missing committed state. Process
+files/sockets remain temporary under `/run/ianitores` and are removed on shutdown.
+No daemon data volume is required. Container recreation loses history and pairing.
 
 If the live daemon sequence exceeds the database sequence, the controller refuses
 to fast-forward: investigate a restored/stale database or a second controller.
-A stateless daemon cannot independently detect a stale DB after **both** have
-restarted. A backup restore is therefore an explicit recovery operation, never
+Saved history protects across ordinary restarts. Losing/rolling back both daemon
+and DB histories loses this protection. Backup restore is an explicit operation, never
 an automatic restart procedure: stop controller and daemon before restoring;
 recover every subsequent revocation/tombstone from authoritative records, or
 retire the affected instances and issue new instance CAs/IDs/profiles. Then start
 the controller and a fresh daemon boot. Do not reconnect old authority bundles
 from an unverified backup. Automated rollback-safe restore/transfer is not yet
-implemented; no cross-boot anti-rollback guarantee is claimed.
+implemented; no anti-rollback guarantee is claimed after losing both histories.
