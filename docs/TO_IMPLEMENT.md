@@ -5,37 +5,198 @@ Deferred feature candidates require separate scope approval.
 
 ## 1. Credential lifecycle and deployment cleanup
 
-- [ ] Add automatic browser, controller and daemon leaf-certificate renewal before
-  expiry, using authenticated current identities. Stage current/pending generations
-  with bounded overlap, verify replacement before retiring old credentials, and
-  explicitly reload listener/client TLS contexts. Replace browser runtime files
-  atomically and gracefully reload Apache while preserving its root CA.
-- [ ] Add automatic instance server-certificate and CRL renewal and control-CRL
-  reload. Preserve revoked serials and current expiry enforcement. Expose expired
-  or unrenewable control state while allowing locally valid VPN recovery.
-- [ ] Implement staged control CA/trust rotation with dual trust, confirmed rollout
-  and old-trust removal. Persist bounded credential/trust generations.
-- [ ] Add per-daemon peer-token rotation with current/pending generations and
-  confirmed delivery, authenticated as the saved owner.
-- [ ] Expose an operational MAIN_SECRET rotation workflow around the existing
-  tested root-key rewrap primitive. Preserve the root, application identities and
-  encrypted payloads. Treat root-data-key rotation as a separate operation with an
-  explicit scope and procedure.
-- [ ] Document and validate coordinated INIT_TOKEN deployment rotation. Provisioned
-  peers retain unique credentials across restarts. Fresh peers use the new shared
-  input. Keep independent secret domains and exclude secrets from logs and UI.
-- [ ] Add administrator-authenticated import/replacement of a trusted browser
-  certificate, storing private material encrypted in the DB. Handle hostname/SAN
-  changes with explicit replacement and trust continuity. Initially keep external
-  certificate renewal operator controlled.
+Build an administrator-only **CA Management** menu for the browser HTTPS CA,
+control CA and every instance CA, together with their issued certificates and
+CRLs. Include internally issued browser, controller, daemon, VPN server and VPN
+device certificates, plus externally supplied management-interface certificates.
+The following phases replace the previous credential checklist; they are planned,
+not implemented. Keep the existing webapp/controller architecture and SQLite/MySQL
+support; no additional certificate service or worker container.
+
+### 1.1. Database model, inventory and policy
+
+- [ ] Add versioned DB records for authorities, certificate/CRL generations,
+  issuer relationships, purpose/owner, source, lifecycle policies, desired and
+  active generations, rollout participants, acknowledgements and lifecycle jobs.
+  Store private keys and imported private material encrypted under the vault root.
+  Persist settings, deadlines, progress, retries, failures and audit events so
+  restarts resume the same operation. Runtime files are derived copies, never the
+  authoritative configuration. Preserve existing identities during schema changes.
+- [ ] Add a **Configure** button for each CA. Support custom CA validity,
+  purpose-specific leaf validity, CRL validity and bounded rollout/overlap timing;
+  include editable subject metadata and approved SANs where applicable. Keep
+  security-critical identity bindings, CA constraints and TLS purposes enforced.
+  Start with existing validity defaults: ten-year CAs, 90-day deployment leaves,
+  one-year VPN leaves and seven-day instance CRLs. Validate supported duration
+  ranges and issuer/leaf/overlap compatibility. Policy changes affect subsequent
+  issuance; they do not alter existing signed objects or their renewal deadlines.
+- [ ] Derive lifecycle metadata from the actual signed objects: issuer, subject,
+  SANs, serial, public fingerprint, key algorithm, valid-from/to, actual lifetime,
+  remaining time/percentage, renewal-due time and CRL update dates/numbers. Record
+  source and effective policy separately, including externally controlled values.
+
+### 1.2. CA Management status and operator actions
+
+- [ ] Add overview and detail pages with CA-to-certificate relationships, affected
+  instances/daemons/devices, active/pending/retiring generations, next scheduled
+  action, last attempt/success, sanitized errors and rollout acknowledgements.
+  Distinguish healthy, due, staged, awaiting delivery/trust, failed, unreachable,
+  expired, revoked and externally managed states. Show DB intent separately from
+  the last confirmed runtime generation and observation time; unknown is not applied.
+- [ ] Provide public certificate/chain/CRL downloads, issuance/reissuance for
+  existing authorized identities, certificate revocation with reason, CRL rebuild,
+  CA replacement/retirement and trust rollout controls. Do not expose a generic
+  arbitrary-identity signing endpoint or CA private-key download. Retain revoked
+  serials, retired generations and security history; retirement is not deletion.
+- [ ] Provide an explicit compromised-CA/key response with affected-consumer
+  inventory, replacement issuance and emergency trust removal. Distinguish it from
+  routine renewal: compromised trust must not receive the normal overlap allowance.
+  Show unreachable consumers and the limits of remote revocation during outages.
+- [ ] Add **Refresh certificate**, **Refresh CA**, **Refresh CRL** and explicit
+  **Rotate key** actions as appropriate, including refresh before the due date.
+  Show affected consumers, trust/profile changes and expected disruption before
+  confirmation. Distinguish renewal/reissue from key rotation and apply both
+  through the same staged lifecycle engine used by automatic jobs. Support safe
+  retry and cancellation before activation; never undo committed revocations.
+- [ ] Require administrator authorization, CSRF-protected mutations and audit
+  events for policy/import/renewal/rotation/revocation actions. Display only public
+  credential metadata and redacted errors; no private keys, tokens or unlock
+  secrets in pages, audit records or logs. Validate authorization on every action.
+
+### 1.3. Automatic renewal at 25% remaining lifetime
+
+- [ ] Schedule renewal of every internally managed CA and certificate when
+  `now >= not_after - 0.25 * (not_after - not_before)`, using UTC and the actual
+  signed validity interval. This is the required automatic trigger, not a fixed
+  number of days. Apply equivalent scheduling to CRLs using last/next-update.
+  Run bounded periodic checks through the existing controller and check on startup;
+  persist due work and use locking/idempotency to prevent duplicate generations.
+  Retry failed delivery with bounded backoff without repeatedly issuing new keys.
+- [ ] Renew issuers before dependent leaves where needed. Never issue beyond
+  issuer validity or create a renewal loop by repeatedly clipping leaf lifetimes
+  against an expiring issuer. Validate new policies against the scheduler interval,
+  clock skew and rollout window. Manual refresh uses the same validation, generation
+  tracking and delivery checks without waiting for the threshold.
+- [ ] Cover browser, controller, daemon and VPN server certificates, all internal
+  CAs and VPN device certificates. Device private keys are currently not retained:
+  define certificate-only renewal using the existing public key and an authenticated
+  CSR/proof-of-possession flow when a new device key is needed. Provide an
+  authenticated certificate/profile update handoff and track pending installation.
+  Never invent access to a device private key or claim automatic installation on
+  unmanaged VPN clients. CA changes must also distribute updated client trust;
+  expose required client actions and unconfirmed delivery explicitly.
+- [ ] Monitor external management certificates at the same threshold. Uploaded
+  certificates require an operator-supplied replacement; a configured path can
+  supply a replacement automatically as described below. Clearly report renewal
+  due/blocked if no replacement exists. Do not claim to renew an external issuer
+  without its signing capability; ACME/external issuer automation is separate scope.
+
+### 1.4. Staged trust, certificate and CRL delivery
+
+- [ ] Implement bounded current/pending/retiring credential and trust generations
+  for browser, control and instance PKI. Distribute new public trust before
+  switching leaves, verify the replacement through the actual endpoint/consumer,
+  persist acknowledgements, then retire old trust within the policy deadline.
+  Handle same-key CA reissuance and explicit CA key rotation separately; neither
+  implies that an existing certificate pin automatically accepts the new CA.
+- [ ] Cover browser trust used by daemon enrollment/reconfirmation as well as
+  operator browsers, control trust on both webapp and daemon, and VPN trust in
+  daemon bundles and device profiles. Stage browser SAN/origin changes and source
+  switches explicitly. Account for offline/unmanaged consumers: show blocked rollout
+  or required trust installation, retain only bounded valid overlap, and require
+  explicit recovery if the deadline passes. Never silently broaden trust or use
+  INIT_TOKEN to repair an established identity.
+- [ ] Authenticate credential delivery as the saved owner using current unique
+  peer credentials and mTLS. Commit daemon generations durably in its writable
+  layer before acknowledgement; retain boot/sequence/owner fences across retries
+  and restarts. Do network I/O outside DB locks. Unavailable nodes must not block
+  unrelated daemon renewal/delivery or locally valid offline VPN recovery.
+- [ ] Materialize validated browser files atomically on tmpfs, gracefully reload
+  Apache and verify the served chain/hostname before marking activation successful.
+  Reload controller client TLS contexts and daemon listener/trust contexts
+  explicitly. Deliver renewed VPN server PKI/CRLs through revisioned bundles and
+  verify daemon application, documenting necessary VPN restarts and disconnections.
+- [ ] Implement control-certificate revocation checking and control-CRL reload;
+  preserve monotonic CRL numbers and all revoked serials per issuer for instance
+  and control PKI. Renewal must never re-enable a revoked identity or revoked daemon.
+  Report expiry/unrenewable state clearly and enforce validity. A failed activation
+  may retain the prior still-valid credential only if no committed security change
+  forbids it; expiry never grants an insecure rollback or verification bypass.
+
+### 1.5. External management-interface certificate sources
+
+- [ ] Provide a management HTTPS certificate source selector: internally managed,
+  **Upload bundle**, or **Configured path**. Support a PEM leaf/full chain with its
+  matching private key, accepting a combined bundle or separate key input; document
+  formats and chain ordering. Configure an explicit source path through the UI,
+  optionally a separate key path, under an approved read-only container mount.
+  Store the selected mode, paths and import metadata in the DB. This is an explicit
+  new UI-managed source, not a return of removed TLS certificate/key ENV options.
+- [ ] Validate bounded input size, PEM contents, key match, chain/signatures,
+  supported algorithms, TLS server purpose, validity and required public/internal
+  hostname SANs before staging. Restrict path reads to approved mounted certificate
+  locations; reject arbitrary filesystem paths and symlink escapes. Never execute
+  uploaded content, fetch remote URLs or log key material. External issuer private
+  keys are not required or imported.
+- [ ] Save the validated certificate/chain and encrypted private key in the DB
+  for both source modes, including the last known good active generation. Runtime
+  Apache reads only the managed tmpfs export. In path mode periodically detect
+  replacement content and provide **Reload from path**; validate and stage imports
+  through the same activation workflow. Handle partial file replacement by retrying
+  without overwriting the valid DB generation. In upload mode provide replacement
+  upload. Compare fingerprints to avoid duplicate imports/reloads.
+- [ ] Preserve the last valid DB copy across restart, unavailable mounts and
+  invalid replacements while reporting source/active divergence. When validity
+  expires, fail closed and expose an explicit recovery procedure; never silently
+  switch back to an internal issuer. Switching HTTPS source must preserve daemon
+  management trust continuity and must not replace the separate control CA.
+  External lifetimes are displayed as supplied; internal validity settings cannot
+  extend an externally signed certificate.
+
+### 1.6. Tokens, vault operations and deployment cleanup
+
+- [ ] Add per-daemon peer-token rotation with current/pending generations,
+  authenticated owner delivery, confirmed activation and bounded old-token overlap.
+  Expose status and manual rotation alongside the CA Management lifecycle views.
+  Certificate-based 25% scheduling does not define a token lifetime.
+- [ ] Provide an operational MAIN_SECRET rotation workflow around the existing
+  tested root-key rewrap primitive, preserving the root, application identities
+  and encrypted payloads. Stage/verify the externally retained replacement unlock
+  input with restart/recovery instructions; the DB cannot be its sole repository.
+  Treat root-data-key rotation as a separate operation with explicit scope/procedure.
+- [ ] Document and validate coordinated INIT_TOKEN deployment rotation. Fresh
+  peers use the new shared ENV input; provisioned peers keep unique credentials
+  across restarts and must never fall back to that input. Persist operation status
+  in the DB without duplicating external unlock/bootstrap secrets there.
 - [ ] Remove residual `IANITORES_DATA_KEY_FILE`, `IANITORES_CONTROL_CA_FILE`,
   `IANITORES_CONTROL_CERT_FILE`, `IANITORES_CONTROL_KEY_FILE` branches and
-  `init-secrets` scaffolding, updating tests, Compose and operator instructions.
-  Keep MAIN_SECRET vault startup and internally managed runtime paths.
-- [ ] Add expiry, outage, rotation and rejection acceptance in both database modes,
-  including failed/staged rollout, Apache reload, identity-preserving rewrap,
-  replacement and recovery. Confirm APIs against existing Ubuntu-packaged
-  dependencies before introducing dependencies or requesting host upgrades.
+  `init-secrets` scaffolding; keep removed `IANITORES_TLS_CERT_FILE` and
+  `IANITORES_TLS_KEY_FILE` absent. Update tests, Compose and operator instructions,
+  retaining MAIN_SECRET vault startup and internally managed runtime paths.
+
+### 1.7. Validation and operator handoff
+
+- [ ] Add SQLite/MySQL tests for DB persistence, encrypted storage, policy bounds,
+  inventory accuracy, roles/CSRF/audit, upload/path validation, restart resumption
+  and schema changes preserving existing authorities/identities. Confirm APIs
+  against existing Ubuntu-packaged dependencies before adding dependencies or
+  requesting host upgrades.
+- [ ] Use a controlled clock to test immediately before, exactly at and after
+  the 25% threshold for every CA/certificate class and CRLs, including custom
+  lifetimes, issuer limits, overdue startup, clock skew and failed/retried work.
+  Check automatic issuance separately from delivery/activation, including device
+  certificate handoff and external replacement unavailable/present cases.
+- [ ] Run real Apache/controller/multi-daemon acceptance for manual and automatic
+  renewal, CA/key/trust/token rotation, external upload and path replacement,
+  graceful reload, expiry, outage, lost acknowledgements and interrupted rollout.
+  Assert actual served/accepted generations and old-credential rejection after
+  retirement. Cover CRL/revocation retention, offline VPN recovery, source switching,
+  MAIN_SECRET rewrap/restart and ownership/bootstrap rejection in both DB modes.
+- [ ] Document menu actions, lifecycle states, defaults/custom durations, trust
+  distribution and device-update responsibilities, external mounted-path setup,
+  rotation/recovery procedures and expiry/outage limits. Record acceptance against
+  the final images; do not describe scheduled/imported material as active without
+  runtime verification.
 
 Shared INIT_TOKEN is usable only before provisioning. Outage, expiry, corrupt
 identity or changed ENV must never reopen bootstrap. Daemons never receive
