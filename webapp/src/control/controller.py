@@ -45,6 +45,15 @@ class Transport:
     def __init__(self, daemon=None, *, allow_pending=False, allow_revoked=False, address=None):
         from .crypto import decrypt
         daemon = daemon or single_daemon()
+        if not allow_revoked:
+            from .models import CertificateAuthority
+            from .credential_lifecycle import issuance_allowed
+            authority = CertificateAuthority.objects.filter(scope='control').first()
+            if authority:
+                issuance_allowed(authority)
+                current = authority.credentials.filter(purpose='controller').select_related('desired').first()
+                if current and current.desired.revoked_at:
+                    raise ValueError('Controller identity has been revoked')
         if not daemon.encrypted_identity or (daemon.revoked and not allow_revoked) or (not daemon.provisioned and not allow_pending):
             raise ValueError('Waiting for registered daemon enrollment')
         approved_origin(daemon.origin)

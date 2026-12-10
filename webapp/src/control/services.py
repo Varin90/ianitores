@@ -59,11 +59,15 @@ def save_revision(instance, renew_crl=False):
         material.update(dh_params=result.stdout.decode('ascii'), dh_param_bits=bits)
         instance.encrypted_pki = encrypt(material)
     if renew_crl:
-        revoked = instance.devices.filter(revoked_at__isnull=False).values_list("serial", "revoked_at")
-        material["crl"], instance.crl_expires = pki.crl(material, revoked, instance.revision)
+        from .credential_inventory import ensure_authority
+        policy = ensure_authority('instance', instance).policy
+        revoked = instance.devices.filter(revoked_at__isnull=False).values_list("serial", "revoked_at", "revocation_reason")
+        material["crl"], instance.crl_expires = pki.crl(material, revoked, instance.revision, days=policy.crl_days)
         instance.encrypted_pki = encrypt(material)
     instance.save()
     bundles.generate(instance, material)
+    from .credential_inventory import inventory_instance
+    inventory_instance(instance)
 
 
 @transaction.atomic
@@ -103,6 +107,14 @@ def instance_action(actor, instance_id, action):
         raise ValidationError("Unsupported action.")
     if action in ('start', 'restart') and instance.daemon.revoked:
         raise ValidationError('Cannot start instances on a revoked daemon.')
+    if action in ('start', 'restart'):
+        from .credential_lifecycle import issuance_allowed
+        from .credential_inventory import ensure_authority
+        authority = ensure_authority('instance', instance)
+        issuance_allowed(authority)
+        server = authority.credentials.filter(purpose='vpn-server').select_related('desired').first()
+        if server and server.desired.revoked_at:
+            raise ValidationError('The server identity has been revoked.')
     instance.revision += 1
     if action in ("start", "restart") and min(instance.certificate_expires, instance.crl_expires) <= timezone.now():
         raise ValidationError("Renew expired trust material before requesting a start or restart.")
@@ -161,9 +173,17 @@ def issue_profile(actor, instance_id, user, label):
     device = DeviceCertificate(instance=instance, user=user, label=label)
     material = decrypt(instance.encrypted_pki)
     ca, key = pki.load(material)
-    cert, client_key = pki.issue(ca, key, "device-" + str(device.id))
+    from .credential_inventory import ensure_authority, inventory_instance
+    policy = ensure_authority('instance', instance).policy
+    from .credential_lifecycle import issuance_allowed
+    issuance_allowed(policy.authority)
+    server = policy.authority.credentials.filter(purpose='vpn-server').select_related('desired').first()
+    if server and server.desired.revoked_at:
+        raise ValidationError('The server identity has been revoked.')
+    cert, client_key = pki.issue(ca, key, "device-" + str(device.id), days=policy.device_days, subject=policy.subject)
     device.serial, device.certificate, device.expires_at = format(cert.serial_number, "x"), pki.pem(cert), cert.not_valid_after_utc
     device.save()
+    inventory_instance(instance)
     c = instance.configuration
     o = options(c)
     cipher = ':'.join(CIPHERS) if o['encryption_cipher'] == 'default' else o['encryption_cipher']
@@ -192,12 +212,16 @@ def issue_profile(actor, instance_id, user, label):
 
 
 @transaction.atomic
-def revoke_device(actor, device_id):
+def revoke_device(actor, device_id, *, reason='unspecified'):
     lock()
+    from .credential_lifecycle import REASONS
+    if reason not in REASONS:
+        raise ValidationError('Unsupported revocation reason.')
     device = DeviceCertificate.objects.select_related("instance").get(pk=device_id)
     if device.revoked_at is None:
         device.revoked_at = timezone.now()
-        device.save(update_fields=["revoked_at"])
+        device.revocation_reason = reason
+        device.save(update_fields=["revoked_at", "revocation_reason"])
         instance = device.instance
         instance.revision += 1
         save_revision(instance, renew_crl=True)

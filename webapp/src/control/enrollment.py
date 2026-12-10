@@ -69,15 +69,27 @@ def prepare(request):
         # Signing material is loaded from the encrypted vault using runtime root;
         # MAIN_SECRET is absent from Apache's environment.
         from .credential_store import data_cipher
-        record = Installation.objects.get(pk=1)
-        credentials = json.loads(data_cipher(settings.DATA_KEY).decrypt(bytes(record.encrypted_credentials)))
-        pair = issue(credentials['control_ca'], [urlsplit(daemon.origin).hostname])
+        vault_record = Installation.objects.get(pk=1)
+        credentials = json.loads(data_cipher(settings.DATA_KEY).decrypt(bytes(vault_record.encrypted_credentials)))
+        from .credential_inventory import ensure_authority, inventory_daemon, record
+        authority = ensure_authority('control')
+        from .credential_lifecycle import issuance_allowed
+        from django.core.exceptions import ValidationError
+        try:
+            issuance_allowed(authority)
+        except ValidationError:
+            return JsonResponse({'error': 'Control CA issuance is blocked'}, status=503)
+        record(authority, 'ca', 'control', credentials['control_ca']['ca_cert'], credentials['control_ca']['ca_key'])
+        policy = authority.policy
+        pair = issue(credentials['control_ca'], [urlsplit(daemon.origin).hostname],
+                     days=policy.deployment_days, subject=policy.subject)
         identity = {**pair, 'ca': credentials['control_ca']['ca_cert'],
                     'client_id': 'ianitores-webapp', 'token': secrets.token_urlsafe(32),
                     'daemon_id': str(daemon.id), 'trust_generation': daemon.trust_generation}
         daemon.enrollment_id, daemon.boot_id = attempt, boot
         daemon.encrypted_identity = encrypt(identity)
         daemon.save()
+        inventory_daemon(daemon)
     identity.setdefault('trust_generation', daemon.trust_generation)
     response = JsonResponse(identity)
     response['Cache-Control'] = 'no-store'

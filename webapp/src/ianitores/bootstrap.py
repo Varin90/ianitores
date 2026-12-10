@@ -52,6 +52,8 @@ def main():
     hostname = urlsplit(settings.PUBLIC_URL).hostname
     root, credentials = initialize(secret, lambda: initial_credentials(hostname))
     validate_credentials(credentials, hostname)
+    from control.credential_inventory import synchronize
+    synchronize(root, credentials)
     export(root, credentials)
 
 

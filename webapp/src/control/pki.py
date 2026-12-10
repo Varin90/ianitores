@@ -16,12 +16,19 @@ def private(key):
     return key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
 
 
-def issue(ca, ca_key, name, server=False):
+def subject_name(name, metadata=None):
+    oids = {'organization': NameOID.ORGANIZATION_NAME, 'organizational_unit': NameOID.ORGANIZATIONAL_UNIT_NAME,
+            'country': NameOID.COUNTRY_NAME, 'state': NameOID.STATE_OR_PROVINCE_NAME, 'locality': NameOID.LOCALITY_NAME}
+    return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)] +
+                     [x509.NameAttribute(oids[k], v) for k, v in sorted((metadata or {}).items())])
+
+
+def issue(ca, ca_key, name, server=False, *, days=365, subject=None):
     now = datetime.now(timezone.utc)
     key = ec.generate_private_key(ec.SECP256R1())
-    cert = (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)]))
+    cert = (x509.CertificateBuilder().subject_name(subject_name(name, subject))
             .issuer_name(ca.subject).public_key(key.public_key()).serial_number(x509.random_serial_number())
-            .not_valid_before(now - timedelta(minutes=5)).not_valid_after(min(now + timedelta(days=365), ca.not_valid_after_utc))
+            .not_valid_before(now - timedelta(minutes=5)).not_valid_after(min(now + timedelta(days=days), ca.not_valid_after_utc))
             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
             .add_extension(x509.KeyUsage(True, False, False, False, False, False, False, False, False), critical=True)
             .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH if server else ExtendedKeyUsageOID.CLIENT_AUTH]), critical=False)
@@ -51,13 +58,17 @@ def load(material):
             serialization.load_pem_private_key(material["ca_key"].encode(), password=None))
 
 
-def crl(material, revoked, number):
+def crl(material, revoked, number, *, days=7):
     ca, key = load(material)
     now = datetime.now(timezone.utc)
-    expires = min(now + timedelta(days=7), ca.not_valid_after_utc)
+    expires = min(now + timedelta(days=days), ca.not_valid_after_utc)
     builder = (x509.CertificateRevocationListBuilder().issuer_name(ca.subject).last_update(now - timedelta(seconds=1))
                .next_update(expires).add_extension(x509.CRLNumber(number), critical=False)
                .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(key.public_key()), critical=False))
-    for serial, when in revoked:
-        builder = builder.add_revoked_certificate(x509.RevokedCertificateBuilder().serial_number(int(serial, 16)).revocation_date(when).build())
+    for item in revoked:
+        serial, when = item[:2]
+        entry = x509.RevokedCertificateBuilder().serial_number(int(serial, 16)).revocation_date(when)
+        if len(item) > 2 and item[2]:
+            entry = entry.add_extension(x509.CRLReason(getattr(x509.ReasonFlags, item[2])), False)
+        builder = builder.add_revoked_certificate(entry.build())
     return pem(builder.sign(key, hashes.SHA256())), expires

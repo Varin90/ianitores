@@ -11,6 +11,7 @@ class DaemonMigrationTests(TransactionTestCase):
         old = [('control', '0006_instance_diagnostics')]
         new = [('control', '0007_multiple_daemons')]
         executor = MigrationExecutor(connection)
+        latest = executor.loader.graph.leaf_nodes()
         executor.migrate(old)
         try:
             apps = executor.loader.project_state(old).apps
@@ -42,4 +43,4 @@ class DaemonMigrationTests(TransactionTestCase):
             self.assertTrue(bytes(assigned.encrypted_pki) == b'encrypted-pki')
             self.assertEqual(assigned.bundles.get().revision, 9)
         finally:
-            MigrationExecutor(connection).migrate(new)
+            MigrationExecutor(connection).migrate(latest)

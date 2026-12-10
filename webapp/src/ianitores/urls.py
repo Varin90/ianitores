@@ -1,8 +1,15 @@
 from django.urls import path
 from control import views
 from control.enrollment import enroll
+from control import credential_views
 
 urlpatterns = [
+    path('administration/cas/', credential_views.authorities, name='ca-management'),
+    path('administration/cas/<uuid:authority_id>/', credential_views.authority_detail, name='ca-detail'),
+    path('administration/credentials/<uuid:credential_id>/<str:action>/', credential_views.credential_action, name='ca-action'),
+    path('administration/credential-jobs/<uuid:job_id>/<str:action>/', credential_views.lifecycle_job_action, name='ca-job-action'),
+    path('administration/credential-public/<int:generation_id>/<str:kind>/', credential_views.public_download, name='ca-public-download'),
+    path('administration/cas/<uuid:authority_id>/configure/', credential_views.authority_configure, name='ca-configure'),
     path('administration/daemons/', views.daemons, name='daemons'),
     path('administration/daemons/<uuid:daemon_id>/<str:action>/', views.daemon_action, name='daemon-action'),
     path("administration/daemon/register/", views.daemon_register, name='daemon-register'),

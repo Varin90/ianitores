@@ -1,0 +1,19 @@
+{% extends 'control/base.html' %}{% block title %}CA Management{% endblock %}{% block content %}
+<div class="page-heading"><div><h1>CA Management</h1><p class="muted">Certificate inventory and future issuance policies.</p></div></div>
+<p>Manual actions stage database generations. Automatic renewal and runtime trust rollout are not enabled yet. Unknown deployment is not confirmed activation.</p>
+{% for item in authorities %}
+<section class="panel">
+<h2>{{ item.authority.scope|title }} CA{% if item.authority.instance %}: {{ item.authority.instance.name }}{% endif %}</h2>
+<p>Policy revision {{ item.authority.policy.revision }} · CA validity {{ item.authority.policy.ca_days }} days</p>
+<a class="button" href="{% url 'ca-configure' item.authority.id %}">Configure</a>
+<a class="button" href="{% url 'ca-detail' item.authority.id %}">Status and management</a>
+{% if item.authority.blocked_at %}<p>Issuance blocked: {{ item.authority.blocked_reason }} since {{ item.authority.blocked_at }}. Remote trust removal remains unconfirmed.</p>{% endif %}
+{% for credential in item.credentials %}
+<details><summary>{{ credential.purpose }} · {{ credential.owner }} · {{ credential.status }}{% if credential.external %} · Externally managed{% endif %}</summary>
+<p>Deployment: {{ credential.awaiting }}. Confirmed generation: {{ credential.active.number|default:'Unknown' }}.</p>
+{% include 'control/credential_generation.html' with generation=credential.current %}
+</details>
+{% empty %}<p>No certificates recorded.</p>{% endfor %}
+</section>
+{% empty %}<p>No CA inventory recorded. It is populated after successful vault bootstrap.</p>{% endfor %}
+{% endblock %}

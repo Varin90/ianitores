@@ -7,7 +7,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from .pki import pem, private, load
+from .pki import pem, private, load, subject_name
 
 
 def authority(name):
@@ -25,7 +25,7 @@ def authority(name):
     return {'ca_cert': pem(cert), 'ca_key': private(key)}
 
 
-def issue(material, names, *, server=True):
+def issue(material, names, *, server=True, days=90, subject=None):
     ca, issuer = load(material)
     names = sorted(set(names))
     if not names:
@@ -39,10 +39,10 @@ def issue(material, names, *, server=True):
     now = datetime.now(timezone.utc)
     key = ec.generate_private_key(ec.SECP256R1())
     cert = (x509.CertificateBuilder()
-        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, names[0])]))
+        .subject_name(subject_name(names[0], subject))
         .issuer_name(ca.subject).public_key(key.public_key())
         .serial_number(x509.random_serial_number()).not_valid_before(now - timedelta(minutes=5))
-        .not_valid_after(min(now + timedelta(days=90), ca.not_valid_after_utc))
+        .not_valid_after(min(now + timedelta(days=days), ca.not_valid_after_utc))
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
         .add_extension(x509.SubjectAlternativeName(sans), critical=False)
         .add_extension(x509.KeyUsage(True, False, False, False, False, False, False, False, False), critical=True)

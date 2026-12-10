@@ -9,20 +9,23 @@ Build an administrator-only **CA Management** menu for the browser HTTPS CA,
 control CA and every instance CA, together with their issued certificates and
 CRLs. Include internally issued browser, controller, daemon, VPN server and VPN
 device certificates, plus externally supplied management-interface certificates.
-The following phases replace the previous credential checklist; they are planned,
-not implemented. Keep the existing webapp/controller architecture and SQLite/MySQL
+The following phases replace the previous credential checklist. Segments 1.1 and
+1.2 are implemented; segments 1.3 onward remain planned. Manual management actions
+stage signed generations and rollout requests; runtime activation/trust removal
+remains scheduled for segment 1.4. See the [CA management guide](ca-management.md).
+Keep the existing webapp/controller architecture and SQLite/MySQL
 support; no additional certificate service or worker container.
 
 ### 1.1. Database model, inventory and policy
 
-- [ ] Add versioned DB records for authorities, certificate/CRL generations,
+- [x] Add versioned DB records for authorities, certificate/CRL generations,
   issuer relationships, purpose/owner, source, lifecycle policies, desired and
   active generations, rollout participants, acknowledgements and lifecycle jobs.
   Store private keys and imported private material encrypted under the vault root.
   Persist settings, deadlines, progress, retries, failures and audit events so
   restarts resume the same operation. Runtime files are derived copies, never the
   authoritative configuration. Preserve existing identities during schema changes.
-- [ ] Add a **Configure** button for each CA. Support custom CA validity,
+- [x] Add a **Configure** button for each CA. Support custom CA validity,
   purpose-specific leaf validity, CRL validity and bounded rollout/overlap timing;
   include editable subject metadata and approved SANs where applicable. Keep
   security-critical identity bindings, CA constraints and TLS purposes enforced.
@@ -30,35 +33,35 @@ support; no additional certificate service or worker container.
   one-year VPN leaves and seven-day instance CRLs. Validate supported duration
   ranges and issuer/leaf/overlap compatibility. Policy changes affect subsequent
   issuance; they do not alter existing signed objects or their renewal deadlines.
-- [ ] Derive lifecycle metadata from the actual signed objects: issuer, subject,
+- [x] Derive lifecycle metadata from the actual signed objects: issuer, subject,
   SANs, serial, public fingerprint, key algorithm, valid-from/to, actual lifetime,
   remaining time/percentage, renewal-due time and CRL update dates/numbers. Record
   source and effective policy separately, including externally controlled values.
 
 ### 1.2. CA Management status and operator actions
 
-- [ ] Add overview and detail pages with CA-to-certificate relationships, affected
+- [x] Add overview and detail pages with CA-to-certificate relationships, affected
   instances/daemons/devices, active/pending/retiring generations, next scheduled
   action, last attempt/success, sanitized errors and rollout acknowledgements.
   Distinguish healthy, due, staged, awaiting delivery/trust, failed, unreachable,
   expired, revoked and externally managed states. Show DB intent separately from
   the last confirmed runtime generation and observation time; unknown is not applied.
-- [ ] Provide public certificate/chain/CRL downloads, issuance/reissuance for
+- [x] Provide public certificate/chain/CRL downloads, issuance/reissuance for
   existing authorized identities, certificate revocation with reason, CRL rebuild,
   CA replacement/retirement and trust rollout controls. Do not expose a generic
   arbitrary-identity signing endpoint or CA private-key download. Retain revoked
   serials, retired generations and security history; retirement is not deletion.
-- [ ] Provide an explicit compromised-CA/key response with affected-consumer
+- [x] Provide an explicit compromised-CA/key response with affected-consumer
   inventory, replacement issuance and emergency trust removal. Distinguish it from
   routine renewal: compromised trust must not receive the normal overlap allowance.
   Show unreachable consumers and the limits of remote revocation during outages.
-- [ ] Add **Refresh certificate**, **Refresh CA**, **Refresh CRL** and explicit
+- [x] Add **Refresh certificate**, **Refresh CA**, **Refresh CRL** and explicit
   **Rotate key** actions as appropriate, including refresh before the due date.
   Show affected consumers, trust/profile changes and expected disruption before
   confirmation. Distinguish renewal/reissue from key rotation and apply both
   through the same staged lifecycle engine used by automatic jobs. Support safe
   retry and cancellation before activation; never undo committed revocations.
-- [ ] Require administrator authorization, CSRF-protected mutations and audit
+- [x] Require administrator authorization, CSRF-protected mutations and audit
   events for policy/import/renewal/rotation/revocation actions. Display only public
   credential metadata and redacted errors; no private keys, tokens or unlock
   secrets in pages, audit records or logs. Validate authorization on every action.

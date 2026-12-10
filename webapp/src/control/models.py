@@ -125,6 +125,7 @@ class DeviceCertificate(models.Model):
     certificate = models.TextField()
     expires_at = models.DateTimeField()
     revoked_at = models.DateTimeField(null=True)
+    revocation_reason = models.CharField(max_length=32, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
 
@@ -143,3 +144,7 @@ class LoginThrottle(models.Model):
     fingerprint = models.CharField(max_length=64, primary_key=True)
     attempts = models.PositiveIntegerField(default=0)
     window_start = models.DateTimeField()
+
+
+from .credential_models import (CertificateAuthority, CredentialPolicy, ManagedCredential,
+                                CredentialGeneration, CredentialJob, CredentialParticipant)

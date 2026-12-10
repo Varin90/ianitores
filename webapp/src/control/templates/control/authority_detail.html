@@ -1,0 +1,30 @@
+{% extends 'control/base.html' %}{% block title %}CA status and management{% endblock %}{% block content %}
+<div class="page-heading"><div><h1>{{ authority.scope|title }} CA{% if authority.instance %}: {{ authority.instance.name }}{% endif %}</h1>
+<p>Database intent and last confirmed runtime observations are shown separately.</p></div></div>
+<a class="button" href="{% url 'ca-management' %}">All CAs</a>
+<a class="button" href="{% url 'ca-configure' authority.id %}">Configure</a>
+<h2>Affected instances</h2><ul>{% for instance in affected_instances %}<li>{{ instance.name }} · {{ instance.daemon.name }} · Desired state {{ instance.desired_state }}</li>{% empty %}<li>None recorded.</li>{% endfor %}</ul>
+<p>Manual actions stage replacements. Runtime activation and trust removal are pending the delivery implementation; automatic scheduling is not enabled.</p>
+{% if authority.blocked_at %}<p role="alert">Issuance blocked: {{ authority.blocked_reason }} at {{ authority.blocked_at }}. Existing remote trust is not confirmed removed. Fence unreachable consumers externally where required.</p>{% endif %}
+{% for credential in credentials %}
+<section class="panel"><h2>{{ credential.purpose }} · {{ credential.owner }}</h2>
+<p>Status: {{ credential.status }}{% if credential.external %} · Externally managed{% endif %} · Deployment: {{ credential.awaiting }}</p>
+<p>Configured desired generation: {{ credential.current.number|default:'Unknown' }} · Last confirmed runtime generation: {{ credential.active.number|default:'Unknown' }}</p>
+<p>Next requested action: {{ credential.next_action|default:'None scheduled' }} · Last attempt: {{ credential.last_attempt|default:'None' }} · Last success: {{ credential.last_success|default:'Unconfirmed' }}</p>
+<h3>Affected consumers</h3><ul>{% for consumer in credential.consumers %}<li>{{ consumer.name }} · {{ consumer.connectivity }} · Last contact {{ consumer.last_contact|default:'Unknown' }}</li>{% endfor %}</ul>
+<div class="actions">{% for action, label in credential.actions %}<a class="button" href="{% url 'ca-action' credential.id action %}">{{ label }}</a>{% endfor %}</div>
+<details><summary>Configured public material</summary>{% include 'control/credential_generation.html' with generation=credential.current %}</details>
+<details><summary>Generation history, pending and retiring material</summary>
+{% for generation in credential.history %}{% include 'control/credential_generation.html' %}{% empty %}<p>No generations.</p>{% endfor %}</details>
+<h3>Lifecycle jobs</h3>
+{% for job in credential.jobs %}<article>
+<p><code>{{ job.id }}</code> · {{ job.action }} · {{ job.state }}{% if job.parent_id %} · Dependent of {{ job.parent_id }}{% endif %}</p>
+<p>Base generation {{ job.base|default:'None' }} → Target {{ job.target|default:'None' }} · Reason {{ job.reason|default:'Routine refresh' }}</p>
+<p>Last attempt {{ job.last_attempt|default:'None' }} · Last success {{ job.last_success|default:'Unconfirmed' }} · Next retry {{ job.next_attempt|default:'Not scheduled' }}</p>
+<p>Deadline {{ job.deadline }} · Old-trust overlap until {{ job.overlap_until }}{% if job.emergency %} · Emergency: no normal overlap{% endif %}</p>
+<p>{{ job.error }}</p>
+<ul>{% for participant in job.participants %}<li>{{ participant.consumer }} · {{ participant.state }} · Confirmed generation {{ participant.generation|default:'Unknown' }} at {{ participant.acknowledged_at|default:'Unknown' }} · {{ participant.error }}</li>{% endfor %}</ul>
+{% if job.can_retry %}<form method="post" action="{% url 'ca-job-action' job.id 'retry' %}">{% csrf_token %}<button type="submit">Request delivery / retry</button></form>{% endif %}
+{% if job.can_cancel %}<form method="post" action="{% url 'ca-job-action' job.id 'cancel' %}">{% csrf_token %}<button type="submit">Cancel unactivated operation</button></form>{% endif %}
+</article>{% empty %}<p>No lifecycle jobs.</p>{% endfor %}
+</section>{% endfor %}{% endblock %}

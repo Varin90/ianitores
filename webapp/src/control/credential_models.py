@@ -1,0 +1,118 @@
+"""Database foundation for managed PKI; no lifecycle worker is enabled here."""
+import uuid
+
+from django.db import models
+
+
+class CertificateAuthority(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    schema_version = models.PositiveSmallIntegerField(default=1)
+    scope = models.CharField(max_length=16, choices=[(v, v) for v in ('browser', 'control', 'instance')])
+    owner_key = models.CharField(max_length=100, unique=True)
+    instance = models.OneToOneField('Instance', null=True, blank=True, on_delete=models.PROTECT)
+    policy = models.ForeignKey('CredentialPolicy', null=True, on_delete=models.PROTECT, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    blocked_at = models.DateTimeField(null=True, blank=True)
+    blocked_reason = models.CharField(max_length=24, blank=True)
+
+
+class CredentialPolicy(models.Model):
+    """Append-only policy revisions: signed objects retain their issuance policy."""
+    authority = models.ForeignKey(CertificateAuthority, on_delete=models.PROTECT, related_name='policies')
+    schema_version = models.PositiveSmallIntegerField(default=1)
+    revision = models.PositiveIntegerField()
+    ca_days = models.PositiveIntegerField(default=3650)
+    deployment_days = models.PositiveIntegerField(default=90)
+    server_days = models.PositiveIntegerField(default=365)
+    device_days = models.PositiveIntegerField(default=365)
+    crl_days = models.PositiveIntegerField(default=7)
+    rollout_seconds = models.PositiveIntegerField(default=3600)
+    overlap_seconds = models.PositiveIntegerField(default=3600)
+    subject = models.JSONField(default=dict, blank=True)
+    approved_sans = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['authority', 'revision'], name='unique_ca_policy_revision')]
+
+    def clean(self):
+        from .credential_policy import validate_policy
+        validate_policy(self)
+
+
+class ManagedCredential(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    schema_version = models.PositiveSmallIntegerField(default=1)
+    authority = models.ForeignKey(CertificateAuthority, on_delete=models.PROTECT, related_name='credentials')
+    owner_key = models.CharField(max_length=100)
+    purpose = models.CharField(max_length=24, choices=[(v, v) for v in
+        ('ca', 'browser', 'controller', 'daemon', 'vpn-server', 'vpn-device', 'crl')])
+    desired = models.ForeignKey('CredentialGeneration', null=True, on_delete=models.PROTECT, related_name='+')
+    active = models.ForeignKey('CredentialGeneration', null=True, on_delete=models.PROTECT, related_name='+')
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['authority', 'purpose', 'owner_key'], name='unique_managed_credential')]
+
+
+class CredentialGeneration(models.Model):
+    credential = models.ForeignKey(ManagedCredential, on_delete=models.PROTECT, related_name='generations')
+    schema_version = models.PositiveSmallIntegerField(default=1)
+    number = models.PositiveIntegerField()
+    issuer = models.ForeignKey('self', null=True, blank=True, on_delete=models.PROTECT, related_name='issued')
+    policy = models.ForeignKey(CredentialPolicy, on_delete=models.PROTECT)
+    source = models.CharField(max_length=16, default='internal', choices=[(v, v) for v in ('internal', 'upload', 'path')])
+    public_pem = models.TextField()
+    encrypted_private = models.BinaryField(null=True, editable=False)
+    metadata = models.JSONField()
+    state = models.CharField(max_length=16, default='current', choices=[(v, v) for v in
+        ('staged', 'current', 'retiring', 'retired', 'revoked')])
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revocation_reason = models.CharField(max_length=32, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['credential', 'number'], name='unique_credential_generation'),
+        ]
+
+
+class CredentialJob(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    schema_version = models.PositiveSmallIntegerField(default=1)
+    idempotency_key = models.CharField(max_length=160, unique=True)
+    credential = models.ForeignKey(ManagedCredential, on_delete=models.PROTECT, related_name='jobs')
+    target = models.ForeignKey(CredentialGeneration, null=True, on_delete=models.PROTECT)
+    base = models.ForeignKey(CredentialGeneration, null=True, on_delete=models.PROTECT, related_name='+')
+    parent = models.ForeignKey('self', null=True, on_delete=models.PROTECT, related_name='children')
+    reason = models.CharField(max_length=32, blank=True)
+    emergency = models.BooleanField(default=False)
+    action = models.CharField(max_length=24, choices=[(v, v) for v in
+        ('renew', 'rotate-key', 'revoke', 'import', 'retire', 'compromise', 'refresh-crl')])
+    state = models.CharField(max_length=24, default='pending', choices=[(v, v) for v in
+        ('pending', 'staged', 'delivering', 'awaiting-confirmation', 'complete', 'failed', 'cancelled')])
+    due_at = models.DateTimeField()
+    deadline = models.DateTimeField(null=True)
+    overlap_until = models.DateTimeField(null=True)
+    attempts = models.PositiveIntegerField(default=0)
+    next_attempt = models.DateTimeField(null=True)
+    error_code = models.CharField(max_length=48, blank=True)
+    last_attempt_at = models.DateTimeField(null=True)
+    completed_at = models.DateTimeField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class CredentialParticipant(models.Model):
+    job = models.ForeignKey(CredentialJob, on_delete=models.PROTECT, related_name='participants')
+    consumer = models.CharField(max_length=100)
+    state = models.CharField(max_length=24, default='pending')
+    confirmed = models.ForeignKey(CredentialGeneration, null=True, on_delete=models.PROTECT)
+    boot_id = models.UUIDField(null=True)
+    acknowledged_at = models.DateTimeField(null=True)
+    last_attempt = models.DateTimeField(null=True)
+    attempts = models.PositiveIntegerField(default=0)
+    next_attempt = models.DateTimeField(null=True)
+    error_code = models.CharField(max_length=48, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['job', 'consumer'], name='unique_credential_participant')]
