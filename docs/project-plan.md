@@ -251,6 +251,14 @@ The target includes **Allow Attached Network Routing** as an advanced checkbox,
 default off. Persist/deliver/enforce each setting through the complete pipeline;
 these controls are implemented through the form, bundles, profiles and daemon.
 
+Open follow-up:
+
+- [ ] Add [field-to-configuration propagation checks](instance-configuration-plan.md#open-task-field-to-configuration-propagation-checks)
+  for all Basic and Advanced controls: one entered value per field and both checkbox
+  states must appear correctly in their intended daemon configuration/policy,
+  client profile or management metadata. This is a focused delivery check; an
+  exhaustive runtime/algorithm/platform test matrix is not part of this task.
+
 ### Planned: Allow Attached Network Routing
 
 Implemented, clarified 2026-12-08. Preserve the current default blocking

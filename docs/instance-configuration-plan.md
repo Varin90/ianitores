@@ -90,10 +90,33 @@ without losing input or submitting; advanced validation errors become visible; a
 editing basic fields preserves existing advanced values. Check keyboard operation
 and initial collapsed state on both create/edit forms.
 
-Test defaults and advanced-setting round trips on SQLite and MySQL. Verify generated
-server/client configurations and actual daemon behavior for every added capability,
-including TCP/IPv6/device limits and platform-specific DNS behavior before those
-controls ship. Basic-only configurations retain current behavior. Rejected changes
-must produce safe, specific UI errors and must not partially apply a snapshot.
+Basic-only configurations retain current behavior. Rejected changes must produce
+safe, specific UI errors and must not partially apply a snapshot. The outstanding
+field propagation checks are specified below; broader runtime/platform acceptance
+is separate release work.
 Run the dedicated attached-network allow/deny and offline-persistence scenarios in
 the [project plan](project-plan.md#planned-allow-attached-network-routing).
+
+## Open task: field-to-configuration propagation checks
+
+- [ ] Check every editable Basic and Advanced option against its intended output.
+
+For each text/number/select field, enter one representative valid non-default value
+through the management form and assert that the exact value reaches its intended
+configuration output. For each checkbox, check both on and off: assert the expected
+true/false policy value or presence/absence of its corresponding directive. Use a
+few compatible configurations where options cannot be combined.
+
+Compare explicit expected values against the daemon's accepted saved policy and
+generated server.conf, as applicable. Check client-profile settings such as Endpoint
+in the generated profile, and management-only Name/Description in saved metadata;
+do not require invented OpenVPN directives for fields that belong elsewhere. Include
+policy-only controls such as Inter-Client Routing and Allow Attached Network Routing,
+and the enabled Block Outside DNS directive. Verify generated key/material references
+without printing private contents.
+
+Completion requires a field checklist showing an explicit assertion for all ten
+basic and seventeen advanced controls. Existing tests may satisfy individual entries;
+add the missing propagation assertions. This task checks field/value delivery only.
+It does not require every algorithm/size choice, exhaustive option combinations,
+traffic/packet behavior, Windows DNS enforcement, or another restart/failure matrix.
