@@ -18,6 +18,43 @@ from ianitores_daemon.supervisor import Supervisor
 
 @unittest.skipUnless(os.getenv("IANITORES_TEST_OPENVPN") == "1", "requires Linux TUN and NET_ADMIN")
 class RealOpenVPNTests(unittest.IsolatedAsyncioTestCase):
+    async def test_dual_ca_and_crl_files_start_real_openvpn(self):
+        from fixtures import bundle
+        from ianitores_daemon.openvpn import materialize
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            runtime = root / 'run'
+            runtime.mkdir(mode=0o700)
+            old, new = PKI(), PKI('Replacement test CA')
+            material = old.material()
+            material['ca_cert'] += new.pem(new.ca)
+            material['crl'] += new.crl()
+            ident = str(uuid4())
+            body = desired(material)
+            files = bundle(ident, body, runtime)['files']
+            config = materialize(files, root / 'vpn')
+            process = await asyncio.create_subprocess_exec('/usr/sbin/openvpn', '--config', str(config),
+                cwd=str(config.parent), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+            output = bytearray()
+            async def ready():
+                while chunk := await process.stdout.read(4096):
+                    output.extend(chunk)
+                    if b'Initialization Sequence Completed' in output:
+                        return True
+                return False
+            try:
+                valid = await asyncio.wait_for(ready(), 10)
+                if not valid:
+                    # Closed, generated fixture: diagnostic lines contain no peer
+                    # data or PEM contents, and are useful for package behavior.
+                    lines = [line for line in output.decode(errors='replace').splitlines()
+                             if any(word in line for word in ('error', 'Error', 'ERROR', 'Cannot'))]
+                    self.fail('Dual trust OpenVPN initialization failed: ' + str(lines))
+            finally:
+                if process.returncode is None:
+                    process.terminate()
+                await process.communicate()
+
     async def test_two_instances_stop_independently(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

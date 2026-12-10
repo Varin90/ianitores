@@ -98,6 +98,7 @@ class Supervisor:
         return {"api_version": 2, "boot_id": self.boot_id, "sequence": self.sequence,
                 'revoked': self.revoked, 'generation': self.generation,
                 'trust_generation': self.settings.trust_generation,
+                'credentials': self.credentials.report() if hasattr(self, 'credentials') else None,
                 "controller_id": self.controller_id,
                 "instances": [self.status(i) for i in self.desired]}
 
@@ -137,7 +138,8 @@ class Supervisor:
                 if body["desired_state"] != "deleted":
                     # Preserve expiry enforcement in reconciliation, without an
                     # expired sibling blocking delivery of another VPN's CRL.
-                    pki.check(body["config"]["pki"], old["config"]["pki"] if old else None, require_current=False)
+                    pki.check(body["config"]["pki"], old["config"]["pki"] if old else None, require_current=False,
+                              allowed=self.credentials.instance_trust(ident, historical=True) if hasattr(self, 'credentials') else None)
             if set(self.desired) - set(desired):
                 raise Conflict("Snapshot must retain every instance and deletion tombstone")
             if sum(v["desired_state"] != "deleted" for v in desired.values()) > 16:
@@ -264,7 +266,7 @@ class Supervisor:
             item.applied = revision
             return
         try:
-            pki.check(body["config"]["pki"])
+            pki.check(body["config"]["pki"], allowed=self.credentials.instance_trust(ident) if hasattr(self, 'credentials') else None)
             self.network.validate(body['config'])
         except Invalid as exc:
             if item.observed != "failed" or item.process:

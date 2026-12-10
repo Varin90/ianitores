@@ -36,6 +36,8 @@ class Daemon(models.Model):
     externally_fenced = models.BooleanField(default=False)
     generation = models.PositiveIntegerField(default=1)
     trust_generation = models.PositiveIntegerField(default=1)
+    credential_revision = models.PositiveBigIntegerField(default=0)
+    encrypted_credential_pending = models.BinaryField(null=True, editable=False)
     replaces = models.OneToOneField('self', null=True, blank=True, on_delete=models.PROTECT,
                                    related_name='replacement')
 
@@ -148,4 +150,4 @@ class LoginThrottle(models.Model):
 
 from .credential_models import (CertificateAuthority, CredentialPolicy, ManagedCredential,
                                 CredentialGeneration, CredentialJob, CredentialParticipant,
-                                CredentialRenewal, DeviceRenewalChallenge)
+                                CredentialRenewal, DeviceRenewalChallenge, CredentialRollout)

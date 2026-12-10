@@ -13,6 +13,7 @@ def main():
     root = Path(__file__).resolve().parents[2]
     prefix = 'ianitores-multi-' + uuid4().hex[:8]
     network, volume, web = prefix + '-net', prefix + '-db', prefix + '-web'
+    profiles = prefix + '-profiles'
     first, second = prefix + '-first', prefix + '-second'
     web_image = os.getenv('IANITORES_TEST_WEBAPP_IMAGE', 'ianitores-webapp:configuration')
     daemon_image = os.getenv('IANITORES_TEST_DAEMON_IMAGE', 'ianitores-daemon:configuration')
@@ -44,14 +45,37 @@ def main():
     try:
         docker('network', 'create', '--internal', network)
         docker('volume', 'create', volume)
-        docker('run', '-d', '--name', web, '--network', network, '--network-alias', 'webapp', '--init',
+        profile_mount = []
+        if os.getenv('IANITORES_TEST_CREDENTIAL_DELIVERY') == '1':
+            docker('volume', 'create', profiles)
+            docker('run', '--rm', '--network', 'none', '--user', '0', '-v', profiles + ':/profiles',
+                   '--entrypoint', 'sh', daemon_image, '-c', 'chown 10001:10001 /profiles && chmod 750 /profiles')
+            profile_mount = ['-v', profiles + ':/profiles']
+        docker('run', '-d', '--name', web, '--network', network, '--network-alias', 'webapp', '--network-alias', 'webapp-refresh', '--init',
             *base, '--read-only', '--tmpfs', '/run/ianitores:uid=10001,gid=10001,mode=0700',
             '--mount', f'type=bind,source={root / "webapp/src"},target=/app,readonly', *mounts,
-            '-v', volume + ':/var/lib/ianitores', *env, '-e', 'IANITORES_DAEMON_DELIVERY=1', web_image)
+            '-v', volume + ':/var/lib/ianitores', *profile_mount, *env, '-e', 'IANITORES_DAEMON_DELIVERY=1', web_image)
         ready(web, 'ianitores-webapp')
         print(probe('setup'), flush=True)
         launch(first, 'openvpn'); launch(second, 'second')
         print(probe('instances'), flush=True)
+        if os.getenv('IANITORES_TEST_CREDENTIAL_DELIVERY') == '1':
+            result = subprocess.run(['docker', 'exec', web, 'python3', '/tests/credential_delivery_probe.py'], capture_output=True, text=True)
+            print(result.stdout, flush=True)
+            if result.returncode:
+                raise RuntimeError(result.stderr)
+            address = docker('inspect', '--format', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', first)
+            for phase in ('new', 'old'):
+                print(docker('run', '--rm', '--network', network, '--cap-drop', 'ALL', '--cap-add', 'NET_ADMIN',
+                    '--group-add', '10001',
+                    '--device', '/dev/net/tun', '--tmpfs', '/tmp:mode=1777', '--add-host', 'vpn.example.test:' + address,
+                    '-v', profiles + ':/profiles:ro', *mounts, '--entrypoint', 'python3', daemon_image,
+                    '/tests/credential_client_probe.py', phase), flush=True)
+            for name in (first, second):
+                docker('restart', '--time', '30', name)
+                ready(name, 'ianitores-daemon')
+            print(docker('exec', web, 'python3', '/tests/credential_delivery_probe.py', 'restarted'), flush=True)
+            return
         print(probe('security'), flush=True)
         docker('stop', '--time', '30', first)
         print(probe('offline'), flush=True)
@@ -74,6 +98,7 @@ def main():
         for name in (web, first, second):
             subprocess.run(['docker', 'rm', '-f', name], capture_output=True)
         subprocess.run(['docker', 'volume', 'rm', volume], capture_output=True)
+        subprocess.run(['docker', 'volume', 'rm', profiles], capture_output=True)
         subprocess.run(['docker', 'network', 'rm', network], capture_output=True)
 
 

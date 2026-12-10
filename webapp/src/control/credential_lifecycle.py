@@ -14,7 +14,8 @@ from .models import (AuditEvent, CertificateAuthority, ControlLock, CredentialGe
 OPEN_STATES = ('pending', 'staged', 'delivering', 'awaiting-confirmation', 'failed')
 REASONS = ('unspecified', 'key_compromise', 'ca_compromise', 'affiliation_changed', 'superseded', 'cessation_of_operation')
 ACTIONS = ('renew', 'rotate-key', 'revoke', 'retire', 'compromise', 'refresh-crl')
-ERRORS = {'delivery_not_implemented': 'Awaiting the staged delivery implementation.',
+ERRORS = {'awaiting_activation': 'Awaiting verified credential delivery and trust acknowledgements.',
+          'delivery_not_implemented': 'Awaiting verified credential delivery and trust acknowledgements.',
           'unreachable': 'Consumer could not be reached.', 'activation_failed': 'Replacement activation failed.',
           'trust_required': 'Consumer must install the replacement trust.', 'expired': 'Credential has expired.',
           'renewal_failed': 'Renewal staging failed; a bounded retry is scheduled.',
@@ -25,6 +26,8 @@ ERRORS = {'delivery_not_implemented': 'Awaiting the staged delivery implementati
           'activation_unconfirmed': 'Job completed without a confirmed new configured generation; operator review required.',
           'staged_expired': 'The staged replacement expired before activation; operator recovery is required.',
           'revoked': 'The credential has been revoked.'}
+ERRORS.update({'rollout_deadline': 'Rollout deadline passed; explicit recovery/fencing is required.',
+               'client_recovery_required': 'Compromised trust was replaced; issue a fresh device profile through explicit operator recovery.'})
 
 
 def admin(actor):
@@ -76,9 +79,9 @@ def consumers(credential):
     if authority.scope == 'browser':
         items = ['webapp:https']
         if purpose == 'ca':
-            items += ['operator-browser-trust'] + ['daemon:' + str(v) for v in Daemon.objects.filter(revoked=False, provisioned=True).values_list('pk', flat=True)]
+            items += ['operator-browser-trust'] + ['daemon:' + str(v) for v in Daemon.objects.filter(revoked=False).exclude(encrypted_identity=None).values_list('pk', flat=True)]
         return items
-    return ['webapp:controller'] + ['daemon:' + str(v) for v in Daemon.objects.filter(revoked=False).values_list('pk', flat=True)]
+    return ['webapp:controller'] + ['daemon:' + str(v) for v in Daemon.objects.filter(revoked=False).exclude(encrypted_identity=None).values_list('pk', flat=True)]
 
 
 def _job(actor, credential, base, action, key, *, target=None, reason='', emergency=False, parent=None):
@@ -88,7 +91,7 @@ def _job(actor, credential, base, action, key, *, target=None, reason='', emerge
         idempotency_key=key, reason=reason, emergency=emergency, parent=parent,
         state='staged', due_at=now, deadline=now + timedelta(seconds=policy.rollout_seconds),
         overlap_until=now if emergency else now + timedelta(seconds=policy.rollout_seconds + policy.overlap_seconds),
-        attempts=1, last_attempt_at=now, error_code='delivery_not_implemented')
+        attempts=1, last_attempt_at=now, error_code='awaiting_activation')
     CredentialParticipant.objects.bulk_create([CredentialParticipant(job=job, consumer=consumer,
         state='awaiting-trust' if credential.purpose == 'ca' else 'awaiting-delivery') for consumer in consumers(credential)])
     audit(actor, 'action.' + action, job.pk)
@@ -260,13 +263,49 @@ def _cancel(actor, job, *, superseded=False):
 
 
 @transaction.atomic
-def control_job(actor, job_id, action):
+def control_job(actor, job_id, action, *, fingerprint=None, daemon_id=None, origin=None):
     admin(actor)
     ControlLock.objects.select_for_update().get(pk=1)
     job = CredentialJob.objects.select_related('credential__authority').get(pk=job_id)
     if job.parent_id:
         raise ValidationError('Manage dependent work through its parent lifecycle job.')
-    if action == 'cancel':
+    if action == 'recover':
+        from .credential_delivery import recover_rollout
+        return recover_rollout(job.pk, actor)
+    elif action == 'management-origin':
+        from .models import CredentialRollout
+        from urllib.parse import urlsplit
+        from .credential_policy import canonical_name
+        rollout, _ = CredentialRollout.objects.get_or_create(job=job)
+        if job.credential.authority.scope != 'browser' or job.credential.purpose != 'ca' or rollout.phase != 'trust':
+            raise ValidationError('Management-origin changes require a staged browser CA transition.')
+        try:
+            daemon = Daemon.objects.get(pk=daemon_id, revoked=False, provisioned=True)
+        except (Daemon.DoesNotExist, ValidationError, ValueError, TypeError):
+            raise ValidationError('Select an existing provisioned daemon.') from None
+        try:
+            parsed = urlsplit(origin)
+            if (parsed.scheme != 'https' or not parsed.hostname or parsed.username is not None or
+                    parsed.password is not None or parsed.path or parsed.query or parsed.fragment or parsed.port == 0):
+                raise ValueError()
+            canonical_name(parsed.hostname)
+        except (ValueError, TypeError):
+            raise ValidationError('Use a canonical HTTPS origin without a path or credentials.') from None
+        leaf = next(i.target for i in job.children.all() if i.credential.purpose == 'browser')
+        if parsed.hostname not in leaf.metadata['sans']:
+            raise ValidationError('The replacement browser certificate must cover the requested origin.')
+        rollout.management_origins[str(daemon.pk)] = parsed.geturl()
+        rollout.save(update_fields=['management_origins'])
+        audit(actor, 'management-origin.staged', job.pk)
+    elif action == 'trust-installed':
+        if (job.credential.authority.scope != 'browser' or job.credential.purpose != 'ca' or
+                job.action in ('retire', 'refresh-crl') or not job.target or fingerprint != job.target.metadata['fingerprint_sha256']):
+            raise ValidationError('Confirm the exact replacement browser CA fingerprint.')
+        participant = job.participants.get(consumer='operator-browser-trust')
+        participant.state, participant.confirmed, participant.acknowledged_at = 'installation-reported', job.target, timezone.now()
+        participant.save()
+        audit(actor, 'trust.installation-reported', job.pk)
+    elif action == 'cancel':
         _cancel(actor, job)
     elif action == 'retry':
         if job.state not in ('staged', 'failed', 'awaiting-confirmation'):

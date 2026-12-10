@@ -92,7 +92,7 @@ class MultiDaemonTests(TestCase):
             called.append(transport.daemon.pk)
             if transport.daemon.pk == self.a.pk:
                 raise OSError('private exception must not be stored')
-        with patch.object(controller, 'Transport', side_effect=lambda daemon: type('Peer', (), {'daemon': daemon})()), patch.object(controller, 'tick', side_effect=tick):
+        with patch('control.credential_delivery.sync_daemon'), patch.object(controller, 'Transport', side_effect=lambda daemon: type('Peer', (), {'daemon': daemon})()), patch.object(controller, 'tick', side_effect=tick):
             controller.sync(self.a.pk)
             controller.sync(self.b.pk)
         self.assertEqual(called, [self.a.pk, self.b.pk])

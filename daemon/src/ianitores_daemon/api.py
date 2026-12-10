@@ -43,6 +43,13 @@ def application(supervisor):
         peer = transport.get_extra_info("peercert") if transport else None
         if not peer or ("DNS", supervisor.settings.client_id) not in peer.get("subjectAltName", ()):
             return web.json_response({"error": "Client certificate identity rejected"}, status=403)
+        manager = getattr(supervisor, 'credentials', None)
+        if manager:
+            try:
+                if not manager.peer_allowed(transport.get_extra_info('ssl_object').getpeercert(binary_form=True)):
+                    raise ValueError()
+            except Exception:
+                return web.json_response({'error': 'Control certificate revoked or expired'}, status=403)
         if supervisor.settings.peer_token and not hmac.compare_digest(
                 request.headers.get('Authorization', '').encode(), ('Bearer ' + supervisor.settings.peer_token).encode()):
             return web.json_response({'error': 'Peer identity rejected'}, status=403)
@@ -115,6 +122,17 @@ def application(supervisor):
     app.router.add_get("/v2/status", status)
     app.router.add_put("/v2/snapshot", put)
     app.router.add_put('/v2/revoke', revoke)
+    async def credentials(request):
+        manager = getattr(supervisor, 'credentials', None)
+        if manager is None or request.content_type != 'application/json':
+            raise web.HTTPNotFound()
+        if len(pending) >= 16:
+            raise web.HTTPServiceUnavailable()
+        task = asyncio.create_task(manager.accept(strict_json(await request.read())))
+        pending.add(task)
+        task.add_done_callback(lambda task: (pending.discard(task), task.exception() if not task.cancelled() else None))
+        return web.json_response(await asyncio.shield(task))
+    app.router.add_put('/v2/credentials', credentials)
     return app
 
 

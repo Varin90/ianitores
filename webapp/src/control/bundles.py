@@ -32,8 +32,8 @@ def server_config(instance):
 
 def generate(instance, material):
     files = {} if instance.desired_state == "deleted" else {
-        "server.conf": server_config(instance), "ca.crt": material["ca_cert"], "server.crt": material["server_cert"],
-        "server.key": material["server_key"], "crl.pem": material["crl"]}
+        "server.conf": server_config(instance), "ca.crt": material.get('trust_ca', material["ca_cert"]), "server.crt": material["server_cert"],
+        "server.key": material["server_key"], "crl.pem": material.get('trust_crl', material["crl"])}
     if files and instance.configuration.get('dh_param_bits', 0):
         files['dh.pem'] = material['dh_params']
     if files and instance.configuration.get('hash_algorithm', 'default') != 'default':

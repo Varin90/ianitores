@@ -55,6 +55,8 @@ def main():
     sub.add_parser("serve")
     sub.add_parser("healthcheck")
     sub.add_parser("controller")
+    recovery = sub.add_parser('recover-credentials')
+    recovery.add_argument('--job', required=True)
     init = sub.add_parser("init-secrets")
     init.add_argument("--directory", type=Path, required=True)
     init.add_argument("--hostname", default="localhost")
@@ -67,6 +69,9 @@ def main():
     management.add_argument("args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     try:
+        if args.command == 'recover-credentials':
+            subprocess.run([sys.executable, '-m', 'ianitores.credential_recovery', '--job', args.job], check=True)
+            return
         if args.command == "init-secrets":
             provision(args.directory, args.hostname)
             return

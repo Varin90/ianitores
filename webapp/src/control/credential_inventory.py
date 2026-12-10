@@ -131,7 +131,19 @@ def inventory_instance(instance, *, root=None):
     record(authority, 'vpn-server', str(instance.pk), material['server_cert'], material['server_key'], ca, root=root)
     record(authority, 'crl', str(instance.pk), material['crl'], issuer=ca, root=root)
     for device in instance.devices.all():
-        record(authority, 'vpn-device', str(device.pk), device.certificate, issuer=ca, root=root,
+        certificate = x509.load_pem_x509_certificate(device.certificate.encode())
+        issuer = ca
+        try:
+            certificate.verify_directly_issued_by(x509.load_pem_x509_certificate(ca.public_pem.encode()))
+        except Exception:
+            for generation in authority.credentials.get(purpose='ca').generations.order_by('-number'):
+                try:
+                    certificate.verify_directly_issued_by(x509.load_pem_x509_certificate(generation.public_pem.encode()))
+                    issuer = generation
+                    break
+                except Exception:
+                    continue
+        record(authority, 'vpn-device', str(device.pk), device.certificate, issuer=issuer, root=root,
                revoked_at=device.revoked_at, revocation_reason=device.revocation_reason)
     return authority
 
@@ -183,10 +195,20 @@ def configure(actor, authority_id, values, expected_revision):
     policy = CredentialPolicy(authority=authority, revision=expected_revision + 1, **values)
     policy.full_clean()
     if authority.scope == 'browser':
-        # Removing an established name needs a staged SAN/trust change (segment 1.4).
-        required = set(authority.policy.approved_sans)
+        from urllib.parse import urlsplit
+        required = {urlsplit(settings.PUBLIC_URL).hostname}
+        nodes = Daemon.objects.filter(revoked=False)
+        for node in nodes:
+            if not node.provisioned or not node.encrypted_identity:
+                required.update(authority.policy.approved_sans)
+                continue
+            origin = decrypt(node.encrypted_identity).get('management_url')
+            if not origin:
+                required.update(authority.policy.approved_sans)
+            else:
+                required.add(urlsplit(origin).hostname)
         if not required.issubset(policy.approved_sans):
-            raise ValidationError('Existing browser and enrollment names must remain until a staged replacement.')
+            raise ValidationError('Names used by the browser or a saved daemon origin must remain until its explicit origin transition completes.')
     policy.save()
     authority.policy = policy
     authority.save(update_fields=['policy'])

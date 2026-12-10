@@ -69,7 +69,8 @@ def credential_action(request, credential_id, action):
 def lifecycle_job_action(request, job_id, action):
     job = get_object_or_404(CredentialJob.objects.select_related('credential'), pk=job_id)
     try:
-        control_job(request.user, job.pk, action)
+        control_job(request.user, job.pk, action, fingerprint=request.POST.get('fingerprint'),
+                    daemon_id=request.POST.get('daemon_id'), origin=request.POST.get('origin'))
         messages.success(request, 'Job request saved; no unconfirmed runtime activation is assumed.')
     except ValidationError as exc:
         messages.error(request, ' '.join(exc.messages))
@@ -112,4 +113,4 @@ def authority_configure(request, authority_id):
         except ValidationError as exc:
             form.add_error(None, ' '.join(exc.messages))
     return render(request, 'control/form.html', {'form': form, 'title': 'Configure CA policy',
-        'subtitle': 'Validity applies to subsequent issuance. Automatic renewal stages replacements; runtime rollout is pending.'})
+        'subtitle': 'Validity applies to subsequent issuance. Renewal uses staged trust and verified runtime delivery.'})

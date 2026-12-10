@@ -95,6 +95,13 @@ it does not prove a live VPN session or that every consumer has installed new tr
 The operational certificate/confirmed runtime pointer is not changed by this API.
 An acknowledged operation cannot be silently cancelled.
 
+The lifecycle worker subsequently waits for the relevant daemon's applied VPN
+revision before switching and retiring the old issuer. Unreported devices block a
+routine CA transition until its deadline; emergency replacement requires explicit
+client profile recovery. Updating server PKI restarts that instance's OpenVPN
+process and can disconnect clients. A reported installation is not a live-session
+observation.
+
 ## Failure responses
 
 | Status | Meaning |

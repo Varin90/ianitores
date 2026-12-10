@@ -9,10 +9,10 @@ Build an administrator-only **CA Management** menu for the browser HTTPS CA,
 control CA and every instance CA, together with their issued certificates and
 CRLs. Include internally issued browser, controller, daemon, VPN server and VPN
 device certificates, plus externally supplied management-interface certificates.
-The following phases replace the previous credential checklist. Segments 1.1–1.3
-are implemented; segments 1.4 onward remain planned. Manual and automatic renewal
-stage signed generations and rollout requests; runtime activation/trust removal
-remains scheduled for segment 1.4. See the [CA management guide](ca-management.md).
+The following phases replace the previous credential checklist. Segments 1.1–1.4
+are implemented; segments 1.5 onward remain planned. Manual and automatic renewal
+stage signed generations, distribute bounded trust and verify runtime activation
+before retiring old trust. See the [CA management guide](ca-management.md).
 Keep the existing webapp/controller architecture and SQLite/MySQL
 support; no additional certificate service or worker container.
 
@@ -96,30 +96,30 @@ support; no additional certificate service or worker container.
 
 ### 1.4. Staged trust, certificate and CRL delivery
 
-- [ ] Implement bounded current/pending/retiring credential and trust generations
+- [x] Implement bounded current/pending/retiring credential and trust generations
   for browser, control and instance PKI. Distribute new public trust before
   switching leaves, verify the replacement through the actual endpoint/consumer,
   persist acknowledgements, then retire old trust within the policy deadline.
   Handle same-key CA reissuance and explicit CA key rotation separately; neither
   implies that an existing certificate pin automatically accepts the new CA.
-- [ ] Cover browser trust used by daemon enrollment/reconfirmation as well as
+- [x] Cover browser trust used by daemon enrollment/reconfirmation as well as
   operator browsers, control trust on both webapp and daemon, and VPN trust in
   daemon bundles and device profiles. Stage browser SAN/origin changes and source
   switches explicitly. Account for offline/unmanaged consumers: show blocked rollout
   or required trust installation, retain only bounded valid overlap, and require
   explicit recovery if the deadline passes. Never silently broaden trust or use
   INIT_TOKEN to repair an established identity.
-- [ ] Authenticate credential delivery as the saved owner using current unique
+- [x] Authenticate credential delivery as the saved owner using current unique
   peer credentials and mTLS. Commit daemon generations durably in its writable
   layer before acknowledgement; retain boot/sequence/owner fences across retries
   and restarts. Do network I/O outside DB locks. Unavailable nodes must not block
   unrelated daemon renewal/delivery or locally valid offline VPN recovery.
-- [ ] Materialize validated browser files atomically on tmpfs, gracefully reload
+- [x] Materialize validated browser files atomically on tmpfs, gracefully reload
   Apache and verify the served chain/hostname before marking activation successful.
   Reload controller client TLS contexts and daemon listener/trust contexts
   explicitly. Deliver renewed VPN server PKI/CRLs through revisioned bundles and
   verify daemon application, documenting necessary VPN restarts and disconnections.
-- [ ] Implement control-certificate revocation checking and control-CRL reload;
+- [x] Implement control-certificate revocation checking and control-CRL reload;
   preserve monotonic CRL numbers and all revoked serials per issuer for instance
   and control PKI. Renewal must never re-enable a revoked identity or revoked daemon.
   Report expiry/unrenewable state clearly and enforce validity. A failed activation

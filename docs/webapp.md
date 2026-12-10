@@ -197,8 +197,9 @@ are fixed internally; Compose changes the published browser port.
 The parent always supervises the controller alongside Apache for certificate
 scheduling. Compose sets `IANITORES_DAEMON_DELIVERY=1` to enable daemon network
 synchronization; standalone images default that delivery flag to disabled.
-Certificate renewal still stages work when daemon delivery is disabled; see
-[CA management](ca-management.md) for scheduling and runtime activation boundaries.
+Certificate renewal and local browser/controller activation still run when daemon
+delivery is disabled. Managed daemon trust transitions wait for actual delivery;
+see [CA management](ca-management.md) for rollout order and outage recovery.
 `IANITORES_DAEMON_URL` defaults to `https://openvpn:9443` for the fresh default
 registration. Administrators approve further origins on the Daemons page, bounded
 by `IANITORES_CONTROL_ALLOWED_NETWORKS` and `IANITORES_CONTROL_ALLOWED_PORTS`;

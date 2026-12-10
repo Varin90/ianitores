@@ -9,10 +9,11 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 
 class PKI:
-    def __init__(self):
+    def __init__(self, name='Disposable test CA'):
         self.now = datetime.now(timezone.utc)
         self.key = ec.generate_private_key(ec.SECP256R1())
-        self.name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Disposable test CA")])
+        self.crl_number = 0
+        self.name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
         self.ca = (x509.CertificateBuilder().subject_name(self.name).issuer_name(self.name)
                    .public_key(self.key.public_key()).serial_number(x509.random_serial_number())
                    .not_valid_before(self.now - timedelta(minutes=5)).not_valid_after(self.now + timedelta(days=2))
@@ -35,9 +36,11 @@ class PKI:
         return cert, key
 
     def crl(self, revoked=(), expired=False):
+        self.crl_number += 1
         builder = (x509.CertificateRevocationListBuilder().issuer_name(self.name)
                    .last_update(self.now - (timedelta(days=2) if expired else timedelta(minutes=2)))
-                   .next_update(self.now + timedelta(days=-1 if expired else 1)))
+                   .next_update(self.now + timedelta(days=-1 if expired else 1))
+                   .add_extension(x509.CRLNumber(self.crl_number), False))
         for serial in revoked:
             builder = builder.add_revoked_certificate(x509.RevokedCertificateBuilder().serial_number(serial)
                                                       .revocation_date(self.now - timedelta(minutes=1)).build())

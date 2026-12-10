@@ -55,7 +55,7 @@ def main():
                 for _ in range(100):
                     with sqlite3.connect(database) as connection:
                         checked = connection.execute('SELECT COUNT(*) FROM control_credentialrenewal WHERE last_checked IS NOT NULL').fetchone()[0]
-                    if checked == 4:
+                    if checked >= 5:
                         break
                     time.sleep(.1)
                 else:

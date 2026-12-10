@@ -17,6 +17,43 @@ Pairing and snapshots survive ordinary restarts; removing the container loses bo
 
 ## Status
 
+Status also contains `credentials`: the durably committed credential `revision`,
+canonical `digest`, `server_fingerprint` (SHA-256) and saved `management_url`.
+The controller independently checks the TLS socket certificate before accepting
+this report. `trust_generation` advances with credential revisions.
+
+## Credential delivery
+
+`PUT /v2/credentials` uses the same saved-owner mTLS and unique bearer token as
+snapshots. Its body contains the current `boot_id` and a `credentials` object:
+
+| Field | Meaning |
+| --- | --- |
+| `revision`, `digest` | Independent monotonic revision and SHA-256 of canonical sorted JSON excluding `digest` |
+| `controller_id`, `daemon_id` | Existing owner and registration UUIDs |
+| `cert`, `key` | Issued daemon listener pair, preserving approved endpoint SANs |
+| `control_ca`, `control_crl` | One or two approved public roots and one full signed CRL per issuer |
+| `webapp_ca` | Bounded public management HTTPS trust |
+| `webapp_url`, `webapp_fingerprint` | Approved management origin and expected browser leaf fingerprint |
+| `trust_deadline`, `retiring_control`, `retiring_browser` | UTC cutoff and retiring CA fingerprints |
+| `instances` | Instance UUID → approved CA fingerprints, retiring fingerprints and deadline |
+
+This payload contains a daemon private key; never print request bodies. CA private
+keys and the database encryption secret never reach a daemon. The complete owner
+identity is atomically saved and fsynced before returning the credential report.
+Exact retries are idempotent; changed same-revision bodies, stale boots/revisions,
+owner changes and CRL regression are rejected. A lost ACK can be recovered by
+probing the committed digest with the issued listener certificate.
+
+Listener contexts reload after commit, and already-open connections also undergo
+current certificate/CRL validation. Deadline enforcement runs locally while offline.
+VPN CA-set changes require this durable approval before a snapshot can apply them.
+Management-origin changes require verified TLS and the actual approved leaf key at
+the replacement origin before the daemon saves it. Existing tokens are preserved.
+See [CA management](../ca-management.md) for phase order and recovery limits.
+
+## Status format
+
 `GET /v2/status` returns:
 
 ```json

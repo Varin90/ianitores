@@ -255,8 +255,12 @@ def daemons(request):
     from pathlib import Path
     import base64
     trust = Path('/run/ianitores/credentials/browser-ca.crt')
+    from .models import ManagedCredential
+    browser = ManagedCredential.objects.filter(purpose='browser').select_related('desired').first()
+    names = browser.desired.metadata['sans'] if browser and browser.desired else []
     return render(request, 'control/daemons.html', {'daemons': Daemon.objects.order_by('name'),
         'form': DaemonForm(initial={'origin': settings.DAEMON_URL}),
+        'management_origin': 'https://webapp:8443' if 'webapp' in names else settings.PUBLIC_URL,
         'daemon_ca': base64.b64encode(trust.read_bytes()).decode() if trust.exists() else ''})
 
 

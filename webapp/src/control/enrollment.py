@@ -77,6 +77,11 @@ def prepare(request):
         from django.core.exceptions import ValidationError
         try:
             issuance_allowed(authority)
+            from .models import CredentialJob
+            from .credential_lifecycle import OPEN_STATES
+            if CredentialJob.objects.filter(credential__authority__scope__in=('browser', 'control'), credential__purpose='ca',
+                    state__in=OPEN_STATES).exclude(action='refresh-crl').exists():
+                raise ValidationError('Deployment CA transition in progress')
         except ValidationError:
             return JsonResponse({'error': 'Control CA issuance is blocked'}, status=503)
         record(authority, 'ca', 'control', credentials['control_ca']['ca_cert'], credentials['control_ca']['ca_key'])
@@ -85,13 +90,14 @@ def prepare(request):
                      days=policy.deployment_days, subject=policy.subject)
         identity = {**pair, 'ca': credentials['control_ca']['ca_cert'],
                     'client_id': 'ianitores-webapp', 'token': secrets.token_urlsafe(32),
-                    'daemon_id': str(daemon.id), 'trust_generation': daemon.trust_generation}
+                    'daemon_id': str(daemon.id), 'trust_generation': daemon.trust_generation,
+                    'management_url': 'https://' + request.get_host()}
         daemon.enrollment_id, daemon.boot_id = attempt, boot
         daemon.encrypted_identity = encrypt(identity)
         daemon.save()
         inventory_daemon(daemon)
     identity.setdefault('trust_generation', daemon.trust_generation)
-    response = JsonResponse(identity)
+    response = JsonResponse({k: v for k, v in identity.items() if k != 'management_url'})
     response['Cache-Control'] = 'no-store'
     return response
 
@@ -100,8 +106,13 @@ def probe(daemon, boot):
     from .controller import Transport, identity
     transport = Transport(daemon, allow_pending=True)
     report = transport.request('/v2/status')
+    allowed_trust = {daemon.trust_generation}
+    if daemon.encrypted_credential_pending:
+        pending = decrypt(daemon.encrypted_credential_pending)['body']['credentials']
+        if (report.get('credentials') or {}).get('digest') == pending['digest']:
+            allowed_trust.add(pending['revision'] + 1)
     if (report.get('api_version') != 2 or report.get('boot_id') != str(boot) or
-            report.get('trust_generation', 1) != daemon.trust_generation or
+            report.get('trust_generation', 1) not in allowed_trust or
             report.get('controller_id') not in (None, identity())):
         raise ValueError('Approved endpoint does not serve the requested owner/boot')
     if daemon.provisioned and daemon.boot_id != boot and daemon.verified_address:
@@ -110,7 +121,7 @@ def probe(daemon, boot):
         except (OSError, ValueError):
             previous = None
         if previous is not None and (previous.get('boot_id') != str(boot) or
-                previous.get('trust_generation', 1) != daemon.trust_generation):
+                previous.get('trust_generation', 1) not in allowed_trust):
             raise ValueError('Another live boot remains at the previously verified endpoint')
     return transport.last_address
 

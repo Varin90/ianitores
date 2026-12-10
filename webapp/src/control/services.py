@@ -4,6 +4,7 @@ import ipaddress
 import uuid
 import subprocess
 import os
+from datetime import datetime
 
 from cryptography import x509
 from django.contrib.auth import get_user_model
@@ -61,8 +62,16 @@ def save_revision(instance, renew_crl=False):
     if renew_crl:
         from .credential_inventory import ensure_authority
         policy = ensure_authority('instance', instance).policy
-        revoked = instance.devices.filter(revoked_at__isnull=False).values_list("serial", "revoked_at", "revocation_reason")
-        material["crl"], instance.crl_expires = pki.crl(material, revoked, instance.revision, days=policy.crl_days)
+        from .credential_delivery import crls_for
+        from .credential_inventory import inventory_instance
+        # Record terminal device decisions before signing all live issuers' CRLs.
+        inventory_instance(instance)
+        lists = crls_for(policy.authority, material.get('trust_ca', material['ca_cert']), force=True)
+        ca = x509.load_pem_x509_certificate(material['ca_cert'].encode())
+        current = next(g for g in lists if x509.load_pem_x509_crl(g.public_pem.encode()).is_signature_valid(ca.public_key()))
+        material['crl'], instance.crl_expires = current.public_pem, datetime.fromisoformat(current.metadata['valid_until'])
+        if 'trust_ca' in material:
+            material['trust_crl'] = ''.join(g.public_pem for g in lists)
         instance.encrypted_pki = encrypt(material)
     instance.save()
     bundles.generate(instance, material)
@@ -177,6 +186,11 @@ def issue_profile(actor, instance_id, user, label):
     policy = ensure_authority('instance', instance).policy
     from .credential_lifecycle import issuance_allowed
     issuance_allowed(policy.authority)
+    from .models import CredentialJob
+    from .credential_lifecycle import OPEN_STATES
+    if CredentialJob.objects.filter(credential__authority=policy.authority, credential__purpose='ca',
+            state__in=OPEN_STATES).exclude(action='refresh-crl').exists():
+        raise ValidationError('New profiles are suspended until the CA transition completes.')
     server = policy.authority.credentials.filter(purpose='vpn-server').select_related('desired').first()
     if server and server.desired.revoked_at:
         raise ValidationError('The server identity has been revoked.')

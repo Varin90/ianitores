@@ -10,11 +10,14 @@ PUBLIC_URL = os.getenv("IANITORES_PUBLIC_URL", "https://localhost:8443").rstrip(
 origin = urlsplit(PUBLIC_URL)
 if origin.scheme != "https" or not origin.hostname or origin.path or origin.query or origin.fragment or origin.username:
     raise ValueError("IANITORES_PUBLIC_URL must be an HTTPS origin")
-ALLOWED_HOSTS = [origin.hostname, "localhost", "127.0.0.1", "webapp"]
+INSTALLATION_HOSTS = [origin.hostname, "localhost", "127.0.0.1", "webapp"]
+# ApprovedBrowserHosts enforces the installation names plus currently signed
+# managed browser SANs, before redirects/authentication. Django parses syntax.
+ALLOWED_HOSTS = ['*']
 CSRF_TRUSTED_ORIGINS = [PUBLIC_URL]
 INSTALLED_APPS = ["django.contrib.auth", "django.contrib.contenttypes", "django.contrib.sessions",
                   "django.contrib.messages", "control"]
-MIDDLEWARE = ["django.middleware.security.SecurityMiddleware", "django.contrib.sessions.middleware.SessionMiddleware",
+MIDDLEWARE = ["control.middleware.ApprovedBrowserHosts", "control.middleware.ManagementStateGate", "django.middleware.security.SecurityMiddleware", "django.contrib.sessions.middleware.SessionMiddleware",
               "django.middleware.common.CommonMiddleware", "django.middleware.csrf.CsrfViewMiddleware",
               "django.contrib.auth.middleware.AuthenticationMiddleware", "django.contrib.messages.middleware.MessageMiddleware",
               "django.middleware.clickjacking.XFrameOptionsMiddleware", "control.middleware.PrivateResponses"]

@@ -48,7 +48,7 @@ def _pending(credential):
 def _remember(renewal, job, now):
     renewal.job = job
     renewal.state = 'awaiting-delivery'
-    renewal.error_code = 'delivery_not_implemented'
+    renewal.error_code = 'awaiting_activation'
     if job.state == 'failed':
         renewal.state, renewal.error_code = 'failed', job.error_code
         if job.next_attempt:
@@ -163,6 +163,8 @@ def worker():
     try:
         close_old_connections()
         run_due()
+        from .credential_delivery import advance_local
+        advance_local()
     finally:
         close_old_connections()
 

@@ -49,9 +49,22 @@ def reset_unprovisioned():
 
 
 async def exchange(owner, token, body):
+    ca = owner['webapp_ca']
+    lifecycle = owner.get('lifecycle')
+    verify = context(ca)
+    if lifecycle and lifecycle['trust_deadline']:
+        from datetime import datetime, timezone
+        if datetime.now(timezone.utc) >= datetime.fromisoformat(lifecycle['trust_deadline']):
+            from .credentials import certs, fingerprint
+            from cryptography.hazmat.primitives import serialization
+            roots = [c for c in certs(ca) if fingerprint(c) not in lifecycle['retiring_browser']] if ca else []
+            if ca:
+                verify = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                if roots:
+                    verify.load_verify_locations(cadata=''.join(c.public_bytes(serialization.Encoding.PEM).decode() for c in roots))
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10), trust_env=False) as client:
         async with client.post(origin(owner['webapp_url']) + '/api/enroll/', json=body,
-                headers={'Authorization': 'Bearer ' + token}, ssl=context(owner['webapp_ca']),
+                headers={'Authorization': 'Bearer ' + token}, ssl=verify,
                 allow_redirects=False) as response:
             if response.status != 200:
                 raise ValueError('Enrollment rejected')
@@ -96,7 +109,7 @@ async def provision():
             except (aiohttp.ClientError, TimeoutError, ValueError, BlockingIOError):
                 await asyncio.sleep(3)
     # Materialize only from the saved unique identity, never from ENV file options.
-    if type(owner.get('trust_generation', 1)) is not int or owner.get('trust_generation', 1) != 1:
+    if type(owner.get('trust_generation', 1)) is not int or owner.get('trust_generation', 1) < 1:
         raise ValueError('Unsupported saved trust generation')
     for name, field in (('server.crt', 'cert'), ('server.key', 'key'), ('control-ca.crt', 'ca')):
         atomic_write(STATE / name, owner[field].encode())

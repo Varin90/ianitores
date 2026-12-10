@@ -9,27 +9,9 @@ RUNTIME = Path('/run/ianitores/credentials')
 
 
 def export(root, credentials):
-    # Validate the complete mapping before writing any file. These names are
-    # fixed application paths, never taken from credential JSON or operator input.
-    values = {'data.key': root,
-              'browser-ca.crt': credentials['browser_ca']['ca_cert'].encode(),
-              'browser.crt': credentials['browser']['cert'].encode(),
-              'browser.key': credentials['browser']['key'].encode(),
-              'control-ca.crt': credentials['control_ca']['ca_cert'].encode(),
-              'controller.crt': credentials['controller']['cert'].encode(),
-              'controller.key': credentials['controller']['key'].encode()}
-    RUNTIME.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chmod(RUNTIME, 0o700)
-    for name, value in values.items():
-        descriptor, temporary = tempfile.mkstemp(dir=RUNTIME)
-        try:
-            with os.fdopen(descriptor, 'wb') as stream:
-                stream.write(value)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, RUNTIME / name)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
+    from control import credential_runtime
+    credential_runtime.RUNTIME = RUNTIME
+    return credential_runtime.export(root, credentials)
 
 
 def main():
@@ -56,8 +38,12 @@ def main():
     # staging signer to use its root without importing normal runtime settings.
     settings.DATA_KEY = root
     synchronize(root, credentials)
+    from control.credential_delivery import initialize_runtime
+    credentials = initialize_runtime()
     from control.credential_scheduler import run_due
     run_due()
+    from control.credential_delivery import prepare_startup
+    credentials = prepare_startup()
     validate_credentials(credentials, hostname)
     export(root, credentials)
 

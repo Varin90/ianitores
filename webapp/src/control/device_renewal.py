@@ -204,6 +204,12 @@ def exchange(request, device_id, intent):
                 seen.add(issuer.pk)
                 chain.append(issuer.public_pem)
                 issuer = issuer.issuer
+            if job.parent_id and job.parent.credential.purpose == 'ca' and job.base and job.base.issuer:
+                # The client must trust the still-running old server while it
+                # installs the replacement. Retirement is explicit and bounded.
+                old = job.base.issuer.public_pem
+                if old not in chain and not job.parent.emergency:
+                    chain.append(old)
             return _reply({'generation': job.target_id, 'certificate': job.target.public_pem,
                 'chain': ''.join(chain), 'status': participant.state, 'runtime_activation': 'unconfirmed'})
     except Exception:

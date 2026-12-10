@@ -46,11 +46,13 @@ async def serve():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if settings.work.exists():
             shutil.rmtree(settings.work)
-        context = tls_context(settings)
         network = Network()
         await network.discover()
         supervisor = Supervisor(settings, network)
         supervisor.boot_id = boot
+        from .credentials import Credentials
+        credentials = Credentials(owner, supervisor, Path('/var/lib/ianitores-daemon/identity.json'))
+        context = credentials.tls()
         await supervisor.restore()
         api = web.AppRunner(application(supervisor), access_log=None, shutdown_timeout=20,
                             keepalive_timeout=10, max_line_size=4096, max_field_size=4096)
@@ -59,6 +61,7 @@ async def serve():
         for sig in (signal.SIGTERM, signal.SIGINT):
             asyncio.get_running_loop().add_signal_handler(sig, stopped.set)
         waiter = None
+        credential_task = None
         confirmation = asyncio.create_task(confirm(owner, boot))
         try:
             await api.setup()
@@ -67,16 +70,30 @@ async def serve():
             sock.unlink(missing_ok=True)
             await web.UnixSite(health, str(sock)).start()
             os.chmod(sock, 0o600)
-            await web.TCPSite(api, settings.host, settings.port, ssl_context=context, backlog=64).start()
+            site = web.TCPSite(api, settings.host, settings.port, ssl_context=context, backlog=64)
+            await site.start()
+            async def reload_tls(context):
+                nonlocal site
+                await site.stop()
+                site = web.TCPSite(api, settings.host, settings.port, ssl_context=context, backlog=64)
+                await site.start()
+            credentials.reload = reload_tls
+            credential_task = asyncio.create_task(credentials.run())
             supervisor.task = asyncio.create_task(supervisor.run())
             waiter = asyncio.create_task(stopped.wait())
             logging.info("daemon ready api_version=2")
-            await asyncio.wait((waiter, supervisor.task), return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait((waiter, supervisor.task, credential_task), return_when=asyncio.FIRST_COMPLETED)
+            if credential_task.done():
+                await credential_task
+                raise RuntimeError('Credential supervision stopped')
             if supervisor.task.done():
                 await supervisor.task
                 raise RuntimeError("Supervisor stopped unexpectedly")
         finally:
             confirmation.cancel()
+            if credential_task:
+                credential_task.cancel()
+                await asyncio.gather(credential_task, return_exceptions=True)
             await asyncio.gather(confirmation, return_exceptions=True)
             if waiter:
                 waiter.cancel()

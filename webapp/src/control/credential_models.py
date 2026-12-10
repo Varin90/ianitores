@@ -1,4 +1,4 @@
-"""Database foundation for managed PKI; no lifecycle worker is enabled here."""
+"""Durable inventory, policies, renewal and staged-delivery journals."""
 import uuid
 
 from django.db import models
@@ -50,6 +50,7 @@ class ManagedCredential(models.Model):
         ('ca', 'browser', 'controller', 'daemon', 'vpn-server', 'vpn-device', 'crl')])
     desired = models.ForeignKey('CredentialGeneration', null=True, on_delete=models.PROTECT, related_name='+')
     active = models.ForeignKey('CredentialGeneration', null=True, on_delete=models.PROTECT, related_name='+')
+    observed_at = models.DateTimeField(null=True)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['authority', 'purpose', 'owner_key'], name='unique_managed_credential')]
@@ -114,6 +115,8 @@ class CredentialParticipant(models.Model):
     attempts = models.PositiveIntegerField(default=0)
     next_attempt = models.DateTimeField(null=True)
     error_code = models.CharField(max_length=48, blank=True)
+    phase = models.CharField(max_length=16, blank=True)
+    digest = models.CharField(max_length=64, blank=True)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['job', 'consumer'], name='unique_credential_participant')]
@@ -140,3 +143,13 @@ class DeviceRenewalChallenge(models.Model):
     intent = models.CharField(max_length=8)
     expires_at = models.DateTimeField(db_index=True)
     used_at = models.DateTimeField(null=True)
+
+
+class CredentialRollout(models.Model):
+    job = models.OneToOneField(CredentialJob, on_delete=models.PROTECT, related_name='rollout')
+    phase = models.CharField(max_length=16, default='trust')
+    configured = models.BooleanField(default=False)
+    instance_revision = models.PositiveBigIntegerField(null=True)
+    phase_revision = models.PositiveIntegerField(default=1)
+    management_origins = models.JSONField(default=dict, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)

@@ -1,5 +1,6 @@
 """One staging signer for manual jobs and the later automatic scheduler."""
 from datetime import timedelta
+from uuid import uuid4
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -41,6 +42,8 @@ def certificate(base, issuer, policy, *, rotate=False, replacement_public_key=No
     cn = old.subject.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value
     subject = pki.subject_name(cn, policy.subject)
     if is_ca:
+        serials = [x509.NameAttribute(NameOID.SERIAL_NUMBER, str(uuid4()))] if rotate else old.subject.get_attributes_for_oid(NameOID.SERIAL_NUMBER)
+        subject = x509.Name([*subject, *serials])
         issuer_name = subject
     builder = (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer_name)
                .public_key(public_key).serial_number(x509.random_serial_number())

@@ -42,10 +42,10 @@ class DeliveryError(ValueError):
 
 
 class Transport:
-    def __init__(self, daemon=None, *, allow_pending=False, allow_revoked=False, address=None):
+    def __init__(self, daemon=None, *, allow_pending=False, allow_revoked=False, address=None, credentials=None, lifecycle=False, pinned_server=None):
         from .crypto import decrypt
         daemon = daemon or single_daemon()
-        if not allow_revoked:
+        if not allow_revoked and not lifecycle:
             from .models import CertificateAuthority
             from .credential_lifecycle import issuance_allowed
             authority = CertificateAuthority.objects.filter(scope='control').first()
@@ -61,9 +61,23 @@ class Transport:
         self.allow_revoked = allow_revoked
         self.address = address
         self.last_address = None
-        self.token = decrypt(daemon.encrypted_identity)['token']
-        context = ssl.create_default_context(cafile=settings.DAEMON_CA)
-        context.load_cert_chain(settings.DAEMON_CERT, settings.DAEMON_KEY)
+        self.peer_fingerprint = None
+        identity_data = decrypt(daemon.encrypted_identity)
+        self.token = identity_data['token']
+        from .credential_delivery import fingerprint
+        self.allowed_fingerprints = {pinned_server} if pinned_server else {fingerprint(identity_data['cert'])}
+        if not pinned_server and daemon.encrypted_credential_pending:
+            self.allowed_fingerprints.add(fingerprint(decrypt(daemon.encrypted_credential_pending)['body']['credentials']['cert']))
+        if credentials is None:
+            from .credential_runtime import load
+            from .models import Installation
+            credentials = load() if Installation.objects.filter(pk=1).exists() else None
+        if credentials is not None:
+            from .credential_runtime import client_context
+            context = client_context(credentials)
+        else:
+            context = ssl.create_default_context(cafile=settings.DAEMON_CA)
+            context.load_cert_chain(settings.DAEMON_CERT, settings.DAEMON_KEY)
         self.context = context
 
     def request(self, path, body=None):
@@ -81,11 +95,15 @@ class Transport:
             hostname, port, address = parsed.hostname, parsed.port or 443, self.address
         self.last_address = address
         context = self.context
+        transport = self
         class PinnedHTTPS(http.client.HTTPSConnection):
             def connect(self):
                 raw = socket.create_connection((address, port), timeout=5)
                 try:
                     self.sock = context.wrap_socket(raw, server_hostname=hostname)
+                    transport.peer_fingerprint = hashlib.sha256(self.sock.getpeercert(binary_form=True)).hexdigest()
+                    if transport.peer_fingerprint not in transport.allowed_fingerprints:
+                        raise ValueError('Daemon certificate is not an issued credential generation')
                 except BaseException:
                     raw.close()
                     raise
@@ -202,6 +220,9 @@ def sync(daemon_id):
                     Instance.objects.filter(daemon=daemon).update(observed_state='stopped', applied_revision=None,
                         runtime_error='Daemon registration revoked; shutdown confirmed')
         elif daemon.provisioned:
+            from .credential_delivery import sync_daemon
+            sync_daemon(daemon.pk)
+            daemon.refresh_from_db()
             tick(Transport(daemon))
     except Exception as error:
         # Never log network/crypto exception bodies or peer-provided text.
