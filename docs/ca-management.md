@@ -89,26 +89,26 @@ the signed interval reaches that threshold; activation remains a separate step.
 
 ## Validation
 
-The existing isolated `dockers/tests/configuration_unit.py` harness includes
-`control.test_credential_inventory` alongside the management and field-delivery
+The existing isolated `docker_tests/configuration_unit.py` harness includes
+`control_tests.test_credential_inventory` alongside the management and field-delivery
 suites, covering SQLite and MySQL. Nine additional tests cover migration preservation,
 idempotent encrypted backfill, signed metadata/deadlines, policy validation/history,
 new device/CRL/daemon issuance, permissions/CSRF, hidden fields and durable retry/ACK
 records. The earlier daemon migration test now restores the latest schema afterward.
 
-`control.test_ca_management` adds 19 tests for manual staging, same-key renewal
+`control_tests.test_ca_management` adds 19 tests for manual staging, same-key renewal
 versus key rotation, CA/dependent signatures, revocation reasons and existing stop
 paths, compromise quarantine, monotonic CRLs, stale requests, retry/cancellation,
 authorization/CSRF, public downloads, status projection and exception redaction.
 
-`control.test_credential_scheduler` and `control.test_device_renewal` add 25 tests:
+`control_tests.test_credential_scheduler` and `control_tests.test_device_renewal` add 25 tests:
 all nine inventory classes immediately before/at/after the threshold, custom signed
 lifetimes, issuer ordering, partial staging rollback, bounded batches/backoff,
 external material, clock changes, real EC/CSR proofs, replay rejection, client
 installation reports and request/rate bounds. The full harness passes 114 tests
 with each database as of 2026-12-10.
 
-`webapp/tests/credential_bootstrap_smoke.py` runs inside a disposable webapp container
+`webapp_tests/credential_bootstrap_smoke.py` runs inside a disposable webapp container
 with `/tmp` and `/run/ianitores` tmpfs. It verifies real bootstrap twice, stable
 inventory, runtime file permissions and administrator inventory rendering. It does
 not touch a preview database or start remote daemons.
@@ -117,7 +117,7 @@ The Apache `bootstrap_probe.py` also checks the running certificate worker with
 daemon delivery disabled, identity-preserving restart, private runtime files,
 wrong/missing unlock input, concurrent bootstrap and clean shutdown.
 
-`control.test_credential_delivery` adds rollout, live-fingerprint fencing, lost ACK,
+`control_tests.test_credential_delivery` adds rollout, live-fingerprint fencing, lost ACK,
 boot change, CRL/CA transitions, expiry/recovery, atomic file failure, reload failure,
 host/origin validation and observed-stop checks. The disposable
 `multi_daemon_smoke.py` harness with `IANITORES_TEST_CREDENTIAL_DELIVERY=1` exercises

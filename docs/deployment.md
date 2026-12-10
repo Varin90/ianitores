@@ -20,12 +20,12 @@ Ubuntu version tag selects the release but is not an immutable digest pin.
 
 ## Database selection
 
-Default: `dockers/compose.yaml` defines the webapp and OpenVPN/daemon containers.
+Default: `docker/compose.yaml` defines the webapp and OpenVPN/daemon containers.
 SQLite lives on the webapp's named volume; it has no separate container. Apache
 and Django run together inside the webapp container using mod_wsgi.
 The OpenVPN container runs OpenVPN and the Python daemon.
 
-MySQL mode: merge `dockers/compose.mysql.yaml`. This adds the official MySQL service,
+MySQL mode: merge `docker/compose.mysql.yaml`. This adds the official MySQL service,
 a private database network, password-file mounts, and webapp database settings.
 An override keeps unused MySQL secrets out of the default two-container setup;
 it also changes the application settings together with adding the database.
@@ -34,8 +34,8 @@ There is no separate profile flag to remember.
 Syntax validation, available now, from the repository root:
 
 ```powershell
-docker compose -f dockers/compose.yaml config --quiet
-docker compose -f dockers/compose.yaml -f dockers/compose.mysql.yaml config --quiet
+docker compose -f docker/compose.yaml config --quiet
+docker compose -f docker/compose.yaml -f docker/compose.mysql.yaml config --quiet
 ```
 
 After configuring the ENV inputs described below and
@@ -43,10 +43,10 @@ bootstrapping the administrator:
 
 ```powershell
 # SQLite
-docker compose -f dockers/compose.yaml up --build -d webapp openvpn
+docker compose -f docker/compose.yaml up --build -d webapp openvpn
 
 # MySQL, as an alternative installation
-docker compose -f dockers/compose.yaml -f dockers/compose.mysql.yaml up --build -d webapp openvpn
+docker compose -f docker/compose.yaml -f docker/compose.mysql.yaml up --build -d webapp openvpn
 ```
 
 Selecting MySQL does not transfer existing SQLite data. The unused SQLite path/volume remains present in

@@ -2,6 +2,13 @@
 AGENTS.md
 agents_files/
 
+# Local research and documentation.
+/research/
+/docs/
+/docker_tests/
+/webapp_tests/
+/daemon_tests/
+
 # Local configuration and build output.
 .env
 .env.*

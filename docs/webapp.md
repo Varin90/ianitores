@@ -19,11 +19,11 @@ Each is an independent canonical URL-safe base64 encoding of 32 random bytes;
 MAIN_SECRET is management-only, INIT_TOKEN is shared for first enrollment.
 
 ```powershell
-docker compose -f dockers/compose.yaml build
-docker compose -f dockers/compose.yaml run --rm --no-deps webapp bootstrap-admin --username admin
-docker compose -f dockers/compose.yaml up -d webapp
+docker compose -f docker/compose.yaml build
+docker compose -f docker/compose.yaml run --rm --no-deps webapp bootstrap-admin --username admin
+docker compose -f docker/compose.yaml up -d webapp
 # Register daemon in Administration, then supply its ID and public HTTPS trust in deployment ENV.
-docker compose -f dockers/compose.yaml up -d openvpn
+docker compose -f docker/compose.yaml up -d openvpn
 ```
 
 The administrator command prompts for a password of at least 12 characters with
@@ -54,13 +54,13 @@ There is no SQLite container. MySQL uses the existing optional official image:
 
 1. Provision `mysql-app-password` and `mysql-root-password` files under the ignored
    secret directory, with distinct strong values and appropriate read permissions.
-2. Merge `dockers/compose.mysql.yaml` into every database-dependent command.
+2. Merge `docker/compose.mysql.yaml` into every database-dependent command.
 3. Bootstrap the administrator against MySQL, then start `webapp` and its MySQL
    dependency and `openvpn`.
 
 ```powershell
-docker compose -f dockers/compose.yaml -f dockers/compose.mysql.yaml run --rm webapp bootstrap-admin --username admin
-docker compose -f dockers/compose.yaml -f dockers/compose.mysql.yaml up -d webapp openvpn
+docker compose -f docker/compose.yaml -f docker/compose.mysql.yaml run --rm webapp bootstrap-admin --username admin
+docker compose -f docker/compose.yaml -f docker/compose.mysql.yaml up -d webapp openvpn
 ```
 
 Existing SQLite data is not transferred by changing the driver. Back up the
@@ -149,7 +149,7 @@ download a private ZIP; its contents must be protected. Inspection without priva
 key output is also available through the running container:
 
 ```powershell
-docker compose -f dockers/compose.yaml exec webapp ianitores-webapp inspect-bundle --instance INSTANCE_UUID
+docker compose -f docker/compose.yaml exec webapp ianitores-webapp inspect-bundle --instance INSTANCE_UUID
 ```
 
 ## Configuration and validation
@@ -179,10 +179,10 @@ command is provided. Combining MAIN_SECRET and DATA_KEY_FILE on normal startup i
 rejected. A populated database missing its vault also fails closed rather than
 silently replacing encryption identities; local data is never automatically deleted.
 
-`webapp/tests/bootstrap_probe.py` runs inside the image to exercise actual Apache
+`webapp_tests/bootstrap_probe.py` runs inside the image to exercise actual Apache
 HTTPS bootstrap/restart, lost-runtime reconstruction, rejected secrets/hostname
 changes, private file modes, concurrent bootstrap and clean shutdown. Vault
-tests are included in the normal `control` suite. Enrollment, persistent pairing and
+tests are included in the local `control_tests` suite. Enrollment, persistent pairing and
 durable offline VPN snapshots are implemented for the single configured daemon.
 
 ### Other deployment settings
@@ -218,12 +218,13 @@ and MySQLdb 1.4.6-2build8.
 ```powershell
 # SQLite tests: validation, generated files/PKI, encryption, roles, CSRF,
 # grants/revocation, escaped pages, exports, login throttling and tombstones.
-docker run --rm --read-only --cap-drop ALL --tmpfs /tmp:mode=1777 -e DJANGO_SETTINGS_MODULE=ianitores.testsettings ianitores-webapp:development manage test control --noinput
+$checkout = (Resolve-Path .).Path
+docker run --rm --read-only --cap-drop ALL --tmpfs /tmp:mode=1777 --mount "type=bind,source=$checkout,target=/repo,readonly" -e PYTHONPATH=/repo/webapp/src:/repo/webapp_tests -e DJANGO_SETTINGS_MODULE=testsettings ianitores-webapp:development manage test control_tests --noinput
 
 # Existing host Python orchestrates isolated Docker resources; no host packages.
-python webapp/tests/container_smoke.py
-python webapp/tests/mysql_smoke.py
-python dockers/tests/pipeline_smoke.py
+python webapp_tests/container_smoke.py
+python webapp_tests/mysql_smoke.py
+python docker_tests/pipeline_smoke.py
 ```
 
 The Apache test uses disposable secrets/database storage, validates HTTPS without

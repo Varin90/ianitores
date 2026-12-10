@@ -12,7 +12,7 @@ intent in a private durable snapshot, with process files in temporary storage. S
 From the repository root in PowerShell:
 
 ```powershell
-docker compose -f dockers/compose.yaml build
+docker compose -f docker/compose.yaml build
 ```
 
 Supply MAIN_SECRET to the webapp and shared INIT_TOKEN to both components. Start
@@ -23,9 +23,9 @@ and TLS pair; no operator-supplied certificate/key files are needed. See
 
 ```powershell
 # Start both after provisioning and bootstrap.
-docker compose -f dockers/compose.yaml up -d webapp openvpn
-docker compose -f dockers/compose.yaml ps
-docker compose -f dockers/compose.yaml logs openvpn
+docker compose -f docker/compose.yaml up -d webapp openvpn
+docker compose -f docker/compose.yaml ps
+docker compose -f docker/compose.yaml logs openvpn
 ```
 
 An unprovisioned daemon requires management for enrollment and first delivery.
@@ -114,13 +114,13 @@ with conflicting routes commits blocked intent and stops the VPN until corrected
 Build the development images, then use the existing host Python and Docker:
 
 ```powershell
-$daemonTests = (Resolve-Path daemon/tests).Path
+$daemonTests = (Resolve-Path daemon_tests).Path
 docker run --rm --entrypoint python3 --mount "type=bind,source=$daemonTests,target=/tests,readonly" ianitores-daemon:development -m unittest discover -s /tests -v
 
 docker run --rm --read-only --cap-drop ALL --cap-add NET_ADMIN --security-opt no-new-privileges:true --device /dev/net/tun --sysctl net.ipv4.ip_forward=1 --tmpfs /tmp:mode=1777 --tmpfs /run/ianitores:mode=0700 --entrypoint python3 -e IANITORES_TEST_OPENVPN=1 --mount "type=bind,source=$daemonTests,target=/tests,readonly" ianitores-daemon:development -m unittest discover -s /tests -v
 
-python daemon/tests/container_smoke.py
-python dockers/tests/pipeline_smoke.py
+python daemon_tests/container_smoke.py
+python docker_tests/pipeline_smoke.py
 ```
 
 The component suite covers malformed bundles/directives/paths/hashes, atomic

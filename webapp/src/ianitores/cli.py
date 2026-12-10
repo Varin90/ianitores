@@ -87,7 +87,7 @@ def main():
             # Controller inherits the initialized runtime, not the main secret.
             # A fresh serve/admin invocation must authenticate the vault itself.
             if args.command != "controller" and not (args.command == "manage" and
-                    os.getenv("DJANGO_SETTINGS_MODULE") == "ianitores.testsettings"):
+                    os.getenv("DJANGO_SETTINGS_MODULE") == "testsettings"):
                 raise ValueError("IANITORES_MAIN_SECRET is required")
         import django
         django.setup()

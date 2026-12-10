@@ -122,7 +122,7 @@ Created now:
 ```text
 webapp/                         Implemented Apache/Django app and Ubuntu 26.04 image
 daemon/                         Implemented Python OpenVPN supervisor and Ubuntu 26.04 image
-dockers/
+docker/
   compose.yaml                  Default SQLite deployment scaffold
   compose.mysql.yaml            Optional MySQL override
 docs/
@@ -146,7 +146,6 @@ webapp/
     controller.py               Supervised snapshot delivery and boot-bound observations
     auth.py, views.py           Sessions, management roles and server-rendered routes
     templates/, static/         Approved visual design, plain CSS, SVG assets
-    tests.py                    Database/workflow/security/config inspection tests
   tests/                        Apache HTTPS and MySQL container acceptance scripts
   Dockerfile, .dockerignore
   docker/                       Apache/mod_wsgi config and CLI launcher
@@ -167,8 +166,9 @@ daemon/
   tests/                        Daemon unit and process-lifecycle tests
   Dockerfile, .dockerignore
 docs/api/                       Implemented daemon v2 contract; retired v1 reference
-dockers/tests/                  Full Apache/controller/daemon/OpenVPN pipeline
-webapp/tests/ and daemon/tests/  Component container acceptance scenarios
+docker_tests/                  Full Apache/controller/daemon/OpenVPN pipeline
+webapp_tests/                   Webapp unit tests, test settings and container acceptance
+daemon_tests/                   Daemon unit tests and container acceptance
 ```
 
 Package the components independently and connect them through a documented JSON
