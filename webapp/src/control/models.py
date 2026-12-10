@@ -147,4 +147,5 @@ class LoginThrottle(models.Model):
 
 
 from .credential_models import (CertificateAuthority, CredentialPolicy, ManagedCredential,
-                                CredentialGeneration, CredentialJob, CredentialParticipant)
+                                CredentialGeneration, CredentialJob, CredentialParticipant,
+                                CredentialRenewal, DeviceRenewalChallenge)

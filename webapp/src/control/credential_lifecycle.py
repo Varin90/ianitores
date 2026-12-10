@@ -16,7 +16,15 @@ REASONS = ('unspecified', 'key_compromise', 'ca_compromise', 'affiliation_change
 ACTIONS = ('renew', 'rotate-key', 'revoke', 'retire', 'compromise', 'refresh-crl')
 ERRORS = {'delivery_not_implemented': 'Awaiting the staged delivery implementation.',
           'unreachable': 'Consumer could not be reached.', 'activation_failed': 'Replacement activation failed.',
-          'trust_required': 'Consumer must install the replacement trust.', 'expired': 'Credential has expired.'}
+          'trust_required': 'Consumer must install the replacement trust.', 'expired': 'Credential has expired.',
+          'renewal_failed': 'Renewal staging failed; a bounded retry is scheduled.',
+          'external_replacement_required': 'External renewal is due; supply a replacement through its certificate source.',
+          'external_issuer_required': 'The external issuer must supply replacement trust before renewal.',
+          'issuer_rollout_required': 'Issuer rollout must complete before renewing this certificate.',
+          'renewal_cancelled': 'Automatic renewal was cancelled; explicit manual refresh or a new generation is required.',
+          'activation_unconfirmed': 'Job completed without a confirmed new configured generation; operator review required.',
+          'staged_expired': 'The staged replacement expired before activation; operator recovery is required.',
+          'revoked': 'The credential has been revoked.'}
 
 
 def admin(actor):
@@ -25,7 +33,8 @@ def admin(actor):
 
 
 def audit(actor, action, target):
-    AuditEvent.objects.create(actor=actor, actor_name=actor.username, action='ca.' + action, target=str(target))
+    AuditEvent.objects.create(actor=actor, actor_name=actor.username if actor is not None else 'Credential lifecycle',
+                              action='ca.' + action, target=str(target))
 
 
 def issuance_allowed(authority):
@@ -134,6 +143,18 @@ def _commit_revocation(actor, base, reason):
 @transaction.atomic
 def request_action(actor, credential_id, action, *, request_id, expected_generation, expected_policy, reason=''):
     admin(actor)
+    return _request_action(actor, credential_id, action, request_id=request_id,
+        expected_generation=expected_generation, expected_policy=expected_policy, reason=reason)
+
+
+@transaction.atomic
+def automatic_action(credential, request_id):
+    """Internal scheduler entry; HTTP callers can only use the admin wrapper."""
+    return _request_action(None, credential.pk, 'renew', request_id=request_id,
+        expected_generation=credential.desired_id, expected_policy=credential.authority.policy.revision)
+
+
+def _request_action(actor, credential_id, action, *, request_id, expected_generation, expected_policy, reason=''):
     ControlLock.objects.select_for_update().get(pk=1)
     credential = ManagedCredential.objects.select_related('authority__policy', 'authority__instance', 'desired').get(pk=credential_id)
     key = str(UUID(str(request_id)))
@@ -175,6 +196,9 @@ def request_action(actor, credential_id, action, *, request_id, expected_generat
     if action == 'refresh-crl':
         issuance_allowed(credential.authority)
         identity_allowed(credential)
+        from .credential_scheduler import renewal_due
+        if timezone.now() >= renewal_due(base):
+            raise ValidationError('Renew the CA before rebuilding its CRL.')
         crl_credential, _ = ManagedCredential.objects.get_or_create(authority=credential.authority, purpose='crl',
             owner_key=credential.authority.owner_key if not credential.authority.instance_id else str(credential.authority.instance_id))
         pem = signing.crl(crl_credential.desired, base, credential.authority.policy,
@@ -187,11 +211,18 @@ def request_action(actor, credential_id, action, *, request_id, expected_generat
     if action in ('renew', 'rotate-key'):
         issuance_allowed(credential.authority)
         identity_allowed(credential)
+        credential.authority.policy.full_clean()
         if base.revoked_at:
             raise ValidationError('A revoked identity cannot be refreshed.')
         issuer = base.issuer
         if issuer and issuer.revoked_at:
             raise ValidationError('Issuer has been revoked; replace the CA first.')
+        if issuer and issuer.source != 'internal':
+            raise ValidationError('The external issuer must supply the replacement certificate.')
+        if issuer:
+            from .credential_scheduler import issuer_needed
+            if issuer_needed(credential):
+                raise ValidationError('Renew the issuer first rather than clipping the replacement lifetime.')
         target = _stage(base, issuer, rotate=action == 'rotate-key')
         job = _job(actor, credential, base, action, key, target=target)
         if credential.purpose == 'ca':

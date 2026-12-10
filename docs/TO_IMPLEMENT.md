@@ -9,8 +9,8 @@ Build an administrator-only **CA Management** menu for the browser HTTPS CA,
 control CA and every instance CA, together with their issued certificates and
 CRLs. Include internally issued browser, controller, daemon, VPN server and VPN
 device certificates, plus externally supplied management-interface certificates.
-The following phases replace the previous credential checklist. Segments 1.1 and
-1.2 are implemented; segments 1.3 onward remain planned. Manual management actions
+The following phases replace the previous credential checklist. Segments 1.1–1.3
+are implemented; segments 1.4 onward remain planned. Manual and automatic renewal
 stage signed generations and rollout requests; runtime activation/trust removal
 remains scheduled for segment 1.4. See the [CA management guide](ca-management.md).
 Keep the existing webapp/controller architecture and SQLite/MySQL
@@ -68,19 +68,19 @@ support; no additional certificate service or worker container.
 
 ### 1.3. Automatic renewal at 25% remaining lifetime
 
-- [ ] Schedule renewal of every internally managed CA and certificate when
+- [x] Schedule renewal of every internally managed CA and certificate when
   `now >= not_after - 0.25 * (not_after - not_before)`, using UTC and the actual
   signed validity interval. This is the required automatic trigger, not a fixed
   number of days. Apply equivalent scheduling to CRLs using last/next-update.
   Run bounded periodic checks through the existing controller and check on startup;
   persist due work and use locking/idempotency to prevent duplicate generations.
   Retry failed delivery with bounded backoff without repeatedly issuing new keys.
-- [ ] Renew issuers before dependent leaves where needed. Never issue beyond
+- [x] Renew issuers before dependent leaves where needed. Never issue beyond
   issuer validity or create a renewal loop by repeatedly clipping leaf lifetimes
   against an expiring issuer. Validate new policies against the scheduler interval,
   clock skew and rollout window. Manual refresh uses the same validation, generation
   tracking and delivery checks without waiting for the threshold.
-- [ ] Cover browser, controller, daemon and VPN server certificates, all internal
+- [x] Cover browser, controller, daemon and VPN server certificates, all internal
   CAs and VPN device certificates. Device private keys are currently not retained:
   define certificate-only renewal using the existing public key and an authenticated
   CSR/proof-of-possession flow when a new device key is needed. Provide an
@@ -88,7 +88,7 @@ support; no additional certificate service or worker container.
   Never invent access to a device private key or claim automatic installation on
   unmanaged VPN clients. CA changes must also distribute updated client trust;
   expose required client actions and unconfirmed delivery explicitly.
-- [ ] Monitor external management certificates at the same threshold. Uploaded
+- [x] Monitor external management certificates at the same threshold. Uploaded
   certificates require an operator-supplied replacement; a configured path can
   supply a replacement automatically as described below. Clearly report renewal
   due/blocked if no replacement exists. Do not claim to renew an external issuer

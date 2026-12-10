@@ -2,8 +2,11 @@ from django.urls import path
 from control import views
 from control.enrollment import enroll
 from control import credential_views
+from control import device_renewal
 
 urlpatterns = [
+    path('api/devices/<uuid:device_id>/renewal/challenge/', device_renewal.challenge, name='device-renewal-challenge'),
+    path('api/devices/<uuid:device_id>/renewal/<str:intent>/', device_renewal.exchange, name='device-renewal-exchange'),
     path('administration/cas/', credential_views.authorities, name='ca-management'),
     path('administration/cas/<uuid:authority_id>/', credential_views.authority_detail, name='ca-detail'),
     path('administration/credentials/<uuid:credential_id>/<str:action>/', credential_views.credential_action, name='ca-action'),

@@ -110,6 +110,16 @@ def record(authority, purpose, owner, public_pem, private=None, issuer=None, *, 
     if select_desired and credential.desired_id != generation.pk:
         credential.desired = generation
         credential.save(update_fields=['desired'])
+    if select_desired:
+        from .models import CredentialRenewal
+        renewal, created = CredentialRenewal.objects.get_or_create(credential=credential,
+            defaults={'base': generation, 'due_at': datetime.fromisoformat(metadata['renew_at'])})
+        if not created and renewal.base_id != generation.pk:
+            renewal.base, renewal.due_at = generation, datetime.fromisoformat(metadata['renew_at'])
+            renewal.state, renewal.job, renewal.attempts, renewal.error_code = 'scheduled', None, 0, ''
+            renewal.last_attempt, renewal.last_checked = None, None
+            renewal.next_check = timezone.now()
+            renewal.save()
     # active stays unknown until a later lifecycle delivery step verifies a consumer.
     return generation
 

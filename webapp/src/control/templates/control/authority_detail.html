@@ -4,13 +4,14 @@
 <a class="button" href="{% url 'ca-management' %}">All CAs</a>
 <a class="button" href="{% url 'ca-configure' authority.id %}">Configure</a>
 <h2>Affected instances</h2><ul>{% for instance in affected_instances %}<li>{{ instance.name }} · {{ instance.daemon.name }} · Desired state {{ instance.desired_state }}</li>{% empty %}<li>None recorded.</li>{% endfor %}</ul>
-<p>Manual actions stage replacements. Runtime activation and trust removal are pending the delivery implementation; automatic scheduling is not enabled.</p>
+<p>Manual and automatic renewal stage replacements. Runtime activation and trust removal are pending the delivery implementation.</p>
 {% if authority.blocked_at %}<p role="alert">Issuance blocked: {{ authority.blocked_reason }} at {{ authority.blocked_at }}. Existing remote trust is not confirmed removed. Fence unreachable consumers externally where required.</p>{% endif %}
 {% for credential in credentials %}
 <section class="panel"><h2>{{ credential.purpose }} · {{ credential.owner }}</h2>
 <p>Status: {{ credential.status }}{% if credential.external %} · Externally managed{% endif %} · Deployment: {{ credential.awaiting }}</p>
 <p>Configured desired generation: {{ credential.current.number|default:'Unknown' }} · Last confirmed runtime generation: {{ credential.active.number|default:'Unknown' }}</p>
 <p>Next requested action: {{ credential.next_action|default:'None scheduled' }} · Last attempt: {{ credential.last_attempt|default:'None' }} · Last success: {{ credential.last_success|default:'Unconfirmed' }}</p>
+{% if credential.renewal %}<p>Automatic renewal: {{ credential.renewal.state }} · Due {{ credential.renewal.due_at }} · Next check {{ credential.renewal.next_check }} · Last checked {{ credential.renewal.last_checked|default:'Not checked' }} · {{ credential.renewal.error }}</p>{% endif %}
 <h3>Affected consumers</h3><ul>{% for consumer in credential.consumers %}<li>{{ consumer.name }} · {{ consumer.connectivity }} · Last contact {{ consumer.last_contact|default:'Unknown' }}</li>{% endfor %}</ul>
 <div class="actions">{% for action, label in credential.actions %}<a class="button" href="{% url 'ca-action' credential.id action %}">{{ label }}</a>{% endfor %}</div>
 <details><summary>Configured public material</summary>{% include 'control/credential_generation.html' with generation=credential.current %}</details>

@@ -48,6 +48,18 @@ def main():
                 with urllib.request.urlopen('https://localhost:8443/login/', context=context, timeout=3) as response:
                     assert response.status == 200
                 assert (runtime / 'data.key').stat().st_mode & 0o777 == 0o600
+                # The certificate worker must keep running independently of the
+                # daemon-delivery flag, beyond the one-shot bootstrap check.
+                with sqlite3.connect(database) as connection:
+                    connection.execute("UPDATE control_credentialrenewal SET last_checked=NULL, next_check='2000-01-01 00:00:00'")
+                for _ in range(100):
+                    with sqlite3.connect(database) as connection:
+                        checked = connection.execute('SELECT COUNT(*) FROM control_credentialrenewal WHERE last_checked IS NOT NULL').fetchone()[0]
+                    if checked == 4:
+                        break
+                    time.sleep(.1)
+                else:
+                    raise AssertionError('Certificate scheduler did not run with daemon delivery disabled')
                 successful = True
                 return {name: (runtime / name).read_bytes() for name in ('data.key', 'browser.crt', 'controller.crt')}
             finally:
@@ -98,7 +110,7 @@ def main():
                     child.wait()
         with sqlite3.connect(concurrent['IANITORES_SQLITE_PATH']) as connection:
             assert connection.execute('SELECT COUNT(*) FROM control_installation').fetchone()[0] == 1
-    print('PASS: fresh HTTPS bootstrap, trusted SAN, restart identity, tmpfs reconstruction, wrong/missing/malformed secret rejection, private file modes, concurrent initialization, clean shutdown')
+    print('PASS: fresh HTTPS bootstrap, trusted SAN, restart identity, tmpfs reconstruction, secret rejection, private modes, concurrent initialization, scheduler with daemon delivery disabled, clean shutdown')
 
 
 if __name__ == '__main__':

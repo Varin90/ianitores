@@ -194,8 +194,11 @@ Runtime variables: `IANITORES_PUBLIC_URL` (HTTPS origin, default
 password-file settings already declared in the override. Apache listener ports
 are fixed internally; Compose changes the published browser port.
 
-Compose sets `IANITORES_DAEMON_DELIVERY=1` to supervise the controller alongside
-Apache. Standalone image runs default to disabled for independent inspection.
+The parent always supervises the controller alongside Apache for certificate
+scheduling. Compose sets `IANITORES_DAEMON_DELIVERY=1` to enable daemon network
+synchronization; standalone images default that delivery flag to disabled.
+Certificate renewal still stages work when daemon delivery is disabled; see
+[CA management](ca-management.md) for scheduling and runtime activation boundaries.
 `IANITORES_DAEMON_URL` defaults to `https://openvpn:9443` for the fresh default
 registration. Administrators approve further origins on the Daemons page, bounded
 by `IANITORES_CONTROL_ALLOWED_NETWORKS` and `IANITORES_CONTROL_ALLOWED_PORTS`;

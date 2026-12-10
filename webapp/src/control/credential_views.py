@@ -112,4 +112,4 @@ def authority_configure(request, authority_id):
         except ValidationError as exc:
             form.add_error(None, ' '.join(exc.messages))
     return render(request, 'control/form.html', {'form': form, 'title': 'Configure CA policy',
-        'subtitle': 'Validity applies to subsequent issuance. Automatic renewal and runtime rollout are not enabled yet.'})
+        'subtitle': 'Validity applies to subsequent issuance. Automatic renewal stages replacements; runtime rollout is pending.'})

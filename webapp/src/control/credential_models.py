@@ -2,6 +2,7 @@
 import uuid
 
 from django.db import models
+from django.utils import timezone
 
 
 class CertificateAuthority(models.Model):
@@ -116,3 +117,26 @@ class CredentialParticipant(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['job', 'consumer'], name='unique_credential_participant')]
+
+
+class CredentialRenewal(models.Model):
+    """One durable scheduler cursor per identity; signed history stays in jobs."""
+    credential = models.OneToOneField(ManagedCredential, on_delete=models.PROTECT, related_name='renewal')
+    base = models.ForeignKey(CredentialGeneration, on_delete=models.PROTECT, related_name='+')
+    due_at = models.DateTimeField()
+    next_check = models.DateTimeField(default=timezone.now, db_index=True)
+    state = models.CharField(max_length=32, default='scheduled')
+    job = models.ForeignKey(CredentialJob, null=True, on_delete=models.PROTECT)
+    attempts = models.PositiveIntegerField(default=0)
+    last_checked = models.DateTimeField(null=True)
+    last_attempt = models.DateTimeField(null=True)
+    error_code = models.CharField(max_length=48, blank=True)
+
+
+class DeviceRenewalChallenge(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    device = models.ForeignKey('DeviceCertificate', on_delete=models.PROTECT)
+    nonce_hash = models.BinaryField(editable=False)
+    intent = models.CharField(max_length=8)
+    expires_at = models.DateTimeField(db_index=True)
+    used_at = models.DateTimeField(null=True)

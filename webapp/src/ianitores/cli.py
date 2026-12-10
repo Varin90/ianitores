@@ -134,8 +134,9 @@ def main():
             call_command("clearsessions", verbosity=0)
             from django.conf import settings
             commands = [["/usr/sbin/apache2", "-f", "/etc/ianitores/apache.conf", "-D", "FOREGROUND"]]
-            if settings.DAEMON_DELIVERY_ENABLED:
-                commands.append(["/usr/local/bin/ianitores-webapp", "controller"])
+            # The controller also stages certificate renewals when VPN delivery
+            # is disabled. Its daemon network workers honor that flag separately.
+            commands.append(["/usr/local/bin/ianitores-webapp", "controller"])
             children = []
             stopped = False
             def stop(*_):

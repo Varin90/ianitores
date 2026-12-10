@@ -29,7 +29,8 @@ def generation_summary(generation):
 
 def job_summary(job):
     participants = []
-    allowed_states = ('pending', 'awaiting-trust', 'awaiting-delivery', 'confirmed', 'failed', 'unreachable')
+    allowed_states = ('pending', 'awaiting-trust', 'awaiting-delivery', 'awaiting-installation',
+                      'installation-reported', 'confirmed', 'failed', 'unreachable')
     for participant in job.participants.select_related('confirmed'):
         participants.append({'consumer': participant.consumer,
             'state': participant.state if participant.state in allowed_states else 'unknown',
@@ -71,6 +72,7 @@ def credential_summary(credential):
                             connectivity='revoked' if daemon.revoked else 'unreachable' if daemon.error else 'last contact recorded' if daemon.last_contact else 'unknown')
         known_consumers.append(item)
     next_actions = [j.next_attempt or j.due_at for j in pending]
+    renewal = getattr(credential, 'renewal', None)
     return {'id': credential.pk, 'purpose': credential.purpose, 'owner': credential.owner_key,
             'status': status, 'current': current, 'active': active, 'consumers': known_consumers,
             'external': bool(current and current['source'] != 'internal'), 'jobs': [job_summary(j) for j in jobs],
@@ -79,4 +81,7 @@ def credential_summary(credential):
             'last_success': max((j.completed_at for j in jobs if j.completed_at), default=None),
             'awaiting': 'awaiting delivery/trust' if pending else 'unknown' if not active else 'confirmed',
             'actions': actions_for(credential),
+            'renewal': {'state': renewal.state, 'due_at': renewal.due_at, 'next_check': renewal.next_check,
+                        'last_checked': renewal.last_checked, 'attempts': renewal.attempts,
+                        'error': ERRORS.get(renewal.error_code, 'Operation failed.' if renewal.error_code else '')} if renewal else None,
             'history': [generation_summary(g) for g in credential.generations.order_by('-number')]}

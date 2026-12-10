@@ -32,8 +32,8 @@ def validate_policy(policy):
             errors[field] = f'Enter an integer from {low} through {high}.'
     if not errors:
         leaves = [policy.deployment_days] if policy.authority.scope != 'instance' else [policy.server_days, policy.device_days]
-        if max(*leaves, policy.crl_days) > policy.ca_days:
-            errors['ca_days'] = 'CA validity must cover the configured leaf and CRL validity.'
+        if max(*leaves, policy.crl_days) * 86400 + policy.rollout_seconds + policy.overlap_seconds + 660 > policy.ca_days * 86400:
+            errors['ca_days'] = 'CA validity must cover leaf/CRL validity plus rollout, overlap and clock margin.'
         # Reserve five minutes of skew at each end and at least one scheduler tick.
         shortest = min(policy.ca_days, policy.crl_days, *leaves) * 86400
         if policy.rollout_seconds + policy.overlap_seconds + 660 > shortest / 4:

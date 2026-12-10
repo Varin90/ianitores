@@ -51,9 +51,14 @@ def main():
     call_command('migrate', interactive=False, verbosity=0)
     hostname = urlsplit(settings.PUBLIC_URL).hostname
     root, credentials = initialize(secret, lambda: initial_credentials(hostname))
-    validate_credentials(credentials, hostname)
     from control.credential_inventory import synchronize
+    # This isolated process has already authenticated the vault. Allow the shared
+    # staging signer to use its root without importing normal runtime settings.
+    settings.DATA_KEY = root
     synchronize(root, credentials)
+    from control.credential_scheduler import run_due
+    run_due()
+    validate_credentials(credentials, hostname)
     export(root, credentials)
 
 

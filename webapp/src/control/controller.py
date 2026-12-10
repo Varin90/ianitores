@@ -219,11 +219,15 @@ def run():
     pending, attempted = {}, {}
     # Separate slots prevent accumulated unreachable revoked hosts from starving
     # active delivery. Revocation retries rotate fairly and have no work queue.
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool, concurrent.futures.ThreadPoolExecutor(max_workers=2) as revocations:
+    from .credential_scheduler import worker as renewals, POLL_INTERVAL
+    renewal_task, last_check = None, float('-inf')
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool, concurrent.futures.ThreadPoolExecutor(max_workers=2) as revocations, concurrent.futures.ThreadPoolExecutor(max_workers=1) as lifecycle:
         while not stopped.is_set():
             close_old_connections()
             pending = {key: value for key, value in pending.items() if not value[0].done()}
-            candidates = list(Daemon.objects.filter(revoked=False)) + list(Daemon.objects.filter(revoked=True, shutdown_confirmed=False))
+            if time.monotonic() - last_check >= POLL_INTERVAL and (renewal_task is None or renewal_task.done()):
+                renewal_task, last_check = lifecycle.submit(renewals), time.monotonic()
+            candidates = (list(Daemon.objects.filter(revoked=False)) + list(Daemon.objects.filter(revoked=True, shutdown_confirmed=False))) if settings.DAEMON_DELIVERY_ENABLED else []
             for daemon in sorted(candidates, key=lambda node: attempted.get(node.pk, 0)):
                 if daemon.pk not in pending:
                     if daemon.revoked and sum(revoked for _, revoked in pending.values()) >= 2:

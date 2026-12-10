@@ -18,12 +18,12 @@ def key_for(generation):
     return serialization.load_pem_private_key(decrypt(generation.encrypted_private)['key'].encode(), password=None)
 
 
-def certificate(base, issuer, policy, *, rotate=False):
+def certificate(base, issuer, policy, *, rotate=False, replacement_public_key=None):
     old = x509.load_pem_x509_certificate(base.public_pem.encode())
     is_ca = base.credential.purpose == 'ca'
-    key = ec.generate_private_key(ec.SECP256R1()) if rotate else (
+    key = None if replacement_public_key is not None else ec.generate_private_key(ec.SECP256R1()) if rotate else (
         key_for(base) if base.encrypted_private else None)
-    public_key = key.public_key() if key else old.public_key()
+    public_key = replacement_public_key if replacement_public_key is not None else key.public_key() if key else old.public_key()
     if is_ca:
         signing_key, issuer_name, issuer_end = key, old.subject, None
     else:
