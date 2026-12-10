@@ -160,5 +160,4 @@ an automatic restart procedure: stop controller and daemon before restoring;
 recover every subsequent revocation/tombstone from authoritative records, or
 retire the affected instances and issue new instance CAs/IDs/profiles. Then start
 the controller and a fresh daemon boot. Do not reconnect old authority bundles
-from an unverified backup. Automated rollback-safe restore/transfer is not yet
-implemented; no anti-rollback guarantee is claimed after losing both histories.
+from an unverified backup. Losing both histories removes stale-restore protection.

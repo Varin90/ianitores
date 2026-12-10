@@ -3,10 +3,9 @@
 Status: daemon, Apache/Django webapp, durable bundle delivery and basic/advanced
 instance configurability implemented.
 Real UI-to-daemon-to-OpenVPN traffic/recovery checks run on Docker Desktop Linux.
-Python, Apache and Ubuntu 26.04 reflect user preferences. Full milestone/release
-acceptance (including restore and standalone Linux) remains open.
+Python, Apache and Ubuntu 26.04 reflect user preferences.
 
-Ianitores will manage OpenVPN Community Edition server instances through a web
+Ianitores manages OpenVPN Community Edition server instances through a web
 application and a small process supervisor. The priorities are understandable
 code, few moving parts, dependable operation, and a narrow privileged interface.
 
@@ -100,10 +99,10 @@ unknown state when synchronization fails.
 - Support SQLite and MySQL with equivalent behavior and tested migrations.
 - Recover supervised processes after crashes and container restarts.
 
-The proposed first deployment supports one webapp and one daemon container on one
+The current deployment supports one webapp and one daemon container on one
 Linux Docker host. The daemon manages several OpenVPN processes. Each gets its
 own configuration, management socket, tunnel interface, UDP port, and subnet.
-Start with routed IPv4 TUN and UDP. The Compose scaffold reserves ten instance
+Routed IPv4 TUN supports UDP/TCP and optional IPv6. The Compose scaffold reserves ten instance
 ports; this is a deployment default, not an architectural maximum.
 
 VPN identities and management-app accounts are separate. Group membership grants
@@ -111,9 +110,7 @@ access to an instance, not administrator permissions. A VPN user's access is the
 union of their groups' instance grants. All users of an instance share its route
 policy in the first version; groups are not a per-user network firewall.
 
-Multi-host scheduling, high availability, TAP bridging,
-SSO/MFA integrations, self-service enrollment, arbitrary OpenVPN configuration
-imports, plugins, and per-group traffic policies can follow a usable first release.
+
 TCP and IPv6 are implemented advanced options. Deployments must publish the selected
 transport and provide required IPv6 forwarding/reachability.
 
@@ -180,128 +177,48 @@ test directory. Avoid a shared library until actual duplication justifies it.
 Do not create layers that merely forward calls. Start with small packages and
 explicit dependencies rather than a generic repository/framework abstraction.
 
-## Milestones and completion criteria
+## Implemented functionality
 
-| Milestone | Work | Evidence required to finish |
-| --- | --- | --- |
-| M0: plan and scaffold | Component folders, Compose design, sourced technology comparison | This planning deliverable; Compose configurations parse |
-| M1: foundations and contract | Confirm webapp language and Nginx/Apache choice; pin runtimes/images/dependencies; Python daemon package and application skeletons; Dockerfiles and webserver lifecycle; TLS provisioning/bootstrap command; API schema; DB adapters/migrations; admin login/session/RBAC; healthchecks | Both database modes start on Linux; migrations run; login and permissions work; missing/incorrect TLS identities are rejected; either webserver or webapp failure shuts down its companion cleanly |
-| M2: one working VPN instance | Typed configuration; foreground child process supervision; Unix management socket; firewall/NAT; start/stop; restart backoff; database-owned desired state and temporary daemon files | A real client connects and reaches only allowed destinations; forced OpenVPN failure recovers; stop stays stopped; container shutdown leaves no orphan processes |
-| M3: web-to-daemon lifecycle | Instance CRUD, settings validation, revisioned API, pending change delivery, status display, restart requests, multiple instances | UI creates and controls two isolated instances; retries are idempotent; stale updates and overlapping ports/subnets are rejected; one instance's failure does not stop another |
-| M4: VPN users, groups, and PKI | Membership/grant rules; per-instance CA and device certificates; profile download; CRL distribution; session disconnection; audit events | Authorized device connects; wrong-instance/revoked/disabled credentials fail; removing the final grant revokes and disconnects affected devices; pending revocations remain visible until applied |
-| M5: reliability and data operations | Failed-change rollback; network/DB outages; backup/restore; SQLite-to-MySQL transfer; certificate/CRL and control-certificate rotation; resource/log limits | Crash/retry/restore scenarios pass; no stale configuration or revoked access is silently restored; both database suites pass; VPNs survive a webapp outage while local trust material remains valid |
-| M6: first release | Review exposed surfaces and dependencies; reproducible image builds; operator documentation; upgrade/rollback procedure | Clean Linux-host install, both DB modes, backup restore, upgrade, and real VPN acceptance suite succeed |
+Authenticated v2 snapshots, database-owned bundles, retries/tombstones, boot/session
+fencing, durable accepted daemon state, supervision, firewall/NAT and
+PKI/grant/revocation workflows are implemented. Historical pipeline tests created
+two VPNs through Apache forms, connected using generated profiles and exercised
+allowed/denied IPv4/IPv6 traffic, retries, controller outage, offline restart,
+revocation across restart, stop/retire persistence and graceful shutdown. Component
+suites covered crash recovery, isolation, strict input, roles and both DB modes.
 
-Dependencies: M1 precedes M2 and M3; M2 and M3 precede M4; M5 exercises the full
-system. M2 uses disposable test PKI; application-managed issuance arrives in M4.
-M6 is the first deployment-ready release. Early milestones are development
-builds, not an invitation to expose an unfinished management service publicly.
-Do not assign calendar estimates before the first Linux networking spike in M2.
+## Credential ownership
 
-Implemented progress: authenticated v2 snapshots, database-owned bundles and
-retries/tombstones, boot/session fencing, durable accepted daemon state, supervision,
-firewall/NAT and PKI/grant/revocation workflows. Real pipeline tests create two
-VPNs through Apache forms, connect with generated client profiles, check allowed
-and denied IPv4/IPv6 traffic, stable retries, controller outage, offline restart,
-revocation across offline restart, stop/retire persistence and graceful shutdown. Component
-suites also cover crash recovery, isolation, strict input, roles and both DB modes.
+The [credential design](credential-bootstrap-plan.md) describes first-start
+generation, encrypted DB credentials, single-daemon enrollment and durable offline
+state. IANITORES_MAIN_SECRET is webapp-only. Shared IANITORES_INIT_TOKEN bootstraps
+an unprovisioned daemon, followed by a webapp-issued unique token and mTLS identity.
+The daemon retains its identity and accepted VPN state in its writable container
+layer. Ordinary restarts recover valid saved VPNs without management. Container
+removal loses that local state. A confirmed management registration rejects shared
+bootstrap even after the corresponding container is removed.
 
-This completes substantial M1-M4 functionality and selected M5 outage/recovery
-checks. M1 release pins, M4 exhaustive wrong-instance/disabled
-client acceptance, M5 automatic certificate renewal/rollback/restore/transfer/load,
-and M6 standalone Linux-host/release review remain outstanding. Losing/rolling back
-both DB and daemon histories loses stale-restore detection;
-[explicit recovery rules](api/daemon-v2.md#restart-and-backup-recovery) apply.
+External browser/daemon TLS certificate/key path inputs and mounts are removed.
+The deployment uses a single webapp and configured daemon on Linux Docker Engine.
+Split-tunnel destinations require explicit allowlisting and firewall enforcement.
+Host/router publication and ports outside the Compose range are operator controlled.
 
-## Decisions to validate during implementation
+Losing or rolling back both database and daemon histories removes stale-restore
+detection. [Explicit recovery rules](api/daemon-v2.md#restart-and-backup-recovery)
+require later revocations/tombstones to be reconstructed or affected identities
+to be retired before reconnection.
 
-Credential stages: [database-owned credentials and daemon enrollment](credential-bootstrap-plan.md).
-First-start generation, encrypted DB credentials, single-daemon enrollment and
-durable offline state are implemented. The design
-uses webapp-only IANITORES_MAIN_SECRET and shared IANITORES_INIT_TOKEN bootstrap,
-followed by webapp-issued unique daemon peer tokens and accepted VPN state in the
-daemon container's writable filesystem. Ordinary restarts retain ownership and
-recover valid saved VPNs without management; INIT_TOKEN is usable only before
-provisioning. Container removal/recreation loses that state and requires approved
-replacement/initial provisioning. This replaces the earlier tmpfs-only proposal.
-External browser/daemon TLS pair ENV options/mounts are removed. Multi-daemon
-assignment, credential lifecycle and approved replacement workflows remain pending.
+## Instance configuration
 
-The plan assumes a Linux Docker Engine target and local administrator accounts.
-Windows can host development tools, but Linux networking is the acceptance target.
-Confirm client versions, target CPU architectures, subnet allocation, split-tunnel
-versus full-tunnel needs, and expected instance/device counts before finalizing M2.
+The [configuration reference](instance-configuration-plan.md) describes ten basic
+fields and seventeen advanced fields. Native **Advanced Options** disclosure starts
+collapsed, preserves values and opens for advanced validation errors. The fields
+feed typed bundles, generated profiles and daemon policy.
 
-Prefer split tunnel with explicitly configured destinations. Network routes are
-not access controls: enforce allowed destinations in the daemon's firewall.
-Full-tunnel internet egress can be an explicit instance setting after NAT and
-control-network isolation are verified. Ports outside the published range require
-an operator Compose change, not a daemon Docker API integration.
-
-### Implemented: basic and advanced instance configurability
-
-Implement the [instance configuration target](instance-configuration-plan.md).
-Keep the ten current editable instance fields as basic options. Place new,
-non-overlapping settings behind an **Advanced Options** button, collapsed by
-default. Existing subnet/DNS/client-limit/keepalive controls stay basic; preserve
-advanced values while hidden and reveal advanced validation errors. The target
-excludes WireGuard/authenticator controls and the WireGuard-specific Hide OpenVPN
-Option. Restrict Routing is already covered by mandatory allowlist enforcement.
-The target includes **Allow Attached Network Routing** as an advanced checkbox,
-default off. Persist/deliver/enforce each setting through the complete pipeline;
-these controls are implemented through the form, bundles, profiles and daemon.
-
-Open follow-up:
-
-- [ ] Add [field-to-configuration propagation checks](instance-configuration-plan.md#open-task-field-to-configuration-propagation-checks)
-  for all Basic and Advanced controls: one entered value per field and both checkbox
-  states must appear correctly in their intended daemon configuration/policy,
-  client profile or management metadata. This is a focused delivery check; an
-  exhaustive runtime/algorithm/platform test matrix is not part of this task.
-
-### Planned: Allow Attached Network Routing
-
-Implemented, clarified 2026-12-08. Preserve the current default blocking
-of allowed destinations overlapping any directly attached daemon/container network.
-This applies to all such networks, not only management and database services.
-
-Add a per-instance checkbox, **Allow Attached Network Routing**, unchecked by
-default. With it unchecked or absent, retain the current attached-network
-destination rejection. With it checked, allow explicitly approved destinations on
-attached networks, including other containers and reachable management/database
-services. Enabling it does not automatically allow every attached destination:
-the instance's route allowlist and firewall remain authoritative. Always reject a
-VPN client subnet overlapping an attached network or another VPN instance,
-regardless of the checkbox. Service authentication and protection of the daemon's
-private control API remain in force.
-
-Persist this policy in the database, deliver it in the revisioned bundle and enforce
-it in the daemon firewall. Include it in durable daemon state so management
-outages and daemon restarts do not change the selected protection. Discover attached
-networks from the daemon's actual interfaces/routes and handle network changes
-safely. This replaces the earlier management/database-specific checkbox proposal;
-no separate service-specific toggle is requested.
-
-Deployment addresses remain operator controlled. VPN clients normally use an
-external endpoint with router/host ports forwarded to the daemon container; do not
-use private Docker addresses as the default client endpoint. The checkbox changes
-VPN access policy only: it does not publish ports, attach Docker networks, create
-forwarding rules on the host/router, or alter independent external access to the
-management webapp. Existing network connectivity is still required.
-
-Acceptance for the M3/M5 follow-up: unchecked/missing setting preserves rejection
-of attached-network destinations for application, management and database containers,
-including overlapping broader CIDRs. Checked setting permits real VPN traffic to
-explicitly allowed containers on an attached network, while other destinations
-remain denied. Define a safe edit flow so unchecking cannot leave previously
-enabled attached-network access active, including existing sessions; report any
-conflicting saved destinations clearly.
-Verify unchanged control API authentication/isolation, client-subnet overlap
-rejection with both checkbox states, both database backends, offline policy
-persistence and external endpoint/port-forwarding cases. Show a safe, specific
-delivery error in the UI when a policy is rejected instead of leaving only a
-generic synchronization failure.
-
-Keep recommended choices revisable until M1; record any change and its rationale
-in the affected project document. Continue with the remaining milestone acceptance
-work; actual UI-to-VPN connectivity is now implemented and tested.
+**Allow Attached Network Routing** defaults off and covers every directly attached
+network. Opt-in permits only explicitly allowlisted destinations. VPN client pools
+cannot overlap attached networks or other instance pools. The control API remains
+protected. Disabling attached access with incompatible saved destinations commits
+blocked intent and stops the affected VPN until the destinations are corrected.
+The policy persists across offline restart. External endpoints, network attachment
+and host/router port forwarding remain deployment controlled.

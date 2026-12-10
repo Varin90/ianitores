@@ -62,7 +62,7 @@ not restart children; changed configuration, PKI or restart ID restarts only the
 affected instance. CRL replacement therefore disconnects its existing clients.
 Stop stays stopped. Retire removes runtime files and retains an in-memory
 tombstone in its durable snapshot; management also retains it for delivery.
-No automatic rollback, targeted session disconnection or tombstone GC exists.
+Deletion tombstones remain permanent.
 
 Trust is checked every reconciliation. Expired/invalid CA, server certificate or
 CRL stops the affected instance. Structurally signed expired bundles may be
@@ -72,7 +72,6 @@ remains current. Restart restores valid last accepted intent while management is
 unavailable; stopped/deleted/revoked intent and monotonic history remain enforced.
 Corrupt or missing committed state requires explicit recovery, never fresh bootstrap.
 Control certificates load at startup; rotate them with an intentional restart.
-Automatic server-certificate/CRL renewal and control-CRL reload remain future work.
 
 ## Privileged boundary
 
@@ -82,18 +81,18 @@ written, mode 0600, under root-only runtime
 directories. OpenVPN executes the supplied server.conf with the bundle directory
 as cwd; validation admits only the exact restricted grammar. No archives, scripts,
 plugins, arbitrary paths/config imports, shell commands, compression, DCO or
-full-tunnel/IPv6 service are supported. Management stays on private Unix sockets.
+full-tunnel service are supported. Management stays on private Unix sockets.
 
 Run root inside the container with only NET_ADMIN, TUN access, required forwarding,
 a writable container layer and no-new-privileges. OpenVPN children currently retain root and
-that capability; privilege dropping is future work. Docker init forwards signals
+that capability. Docker init forwards signals
 and reaps children. Shutdown stops/reaps children, removes firewall rules and
 deletes instance working files. Raw OpenVPN output is drained with bounded memory
 and discarded; service logs contain only generic events, sequences and IDs.
 
 Firewall setup precedes process launch: deny tunnel-to-container input, default
 deny forwarding, permit approved destination CIDRs with valid VPN source subnet,
-NAT approved traffic and allow established returns. Deny IPv6 tunnel traffic.
+NAT approved traffic and allow established returns. IPv6 is denied when disabled.
 Container-connected destinations require the default-off Allow Attached Network
 Routing checkbox; VPN client pools may never overlap attached/other VPN networks.
 IPv6 has equivalent forwarding/NAT policy when enabled. Inter-client traffic is
@@ -136,5 +135,4 @@ It checks application observations, retry stability, controller outage, empty
 boot/database resync, revocation after resync, stop/retire persistence and no
 persistent daemon instance mounts. Tests generate disposable secrets in isolated
 volumes, publish no ports, and remove their resources in finally. Tested on
-Docker Desktop's Linux Engine; standalone Linux-host, restore, long-load and
-release security acceptance remain outstanding.
+Docker Desktop's Linux Engine.

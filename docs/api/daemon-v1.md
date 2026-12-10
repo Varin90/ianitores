@@ -63,8 +63,8 @@ Deletion contains exactly `revision` and `desired_state: "deleted"`. It stops th
 process, removes runtime/configuration files and retains a durable tombstone.
 Deleted IDs cannot be reused, even with a higher revision. An exact tombstone
 retry returns 200. Capacity: 16 non-deleted instances and 256 total IDs/tombstones.
-No tombstone garbage collection is implemented; reaching the limit requires a
-future migration policy, never manual erasure to reuse UUIDs.
+Tombstones remain permanent within this protocol. Reaching the limit does not
+authorize manual erasure or UUID reuse.
 
 ## Semantic validation
 

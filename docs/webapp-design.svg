@@ -149,5 +149,5 @@
   <path d="M805 878v52" class="line"/>
   <circle cx="837" cy="911" r="4" fill="#f4c578"/><text x="852" y="916">Branch network</text>
   <text x="1005" y="916" class="amber">Waiting for revision 7</text><text x="1380" y="916" text-anchor="end" class="small lime">View activity →</text>
-  <text x="144" y="983" class="tiny muted">DESIGN PREVIEW · SAMPLE DATA · WEBAPP AND BUNDLE DELIVERY ARE NOT IMPLEMENTED</text>
+  <text x="144" y="983" class="tiny muted">DESIGN PREVIEW · SAMPLE DATA</text>
 </svg>

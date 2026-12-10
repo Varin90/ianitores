@@ -16,7 +16,7 @@ See [webapp operations](webapp.md) and [daemon operations](daemon.md).
 
 | Approach | Advantages here | Costs here | Assessment |
 | --- | --- | --- | --- |
-| Go webapp + Python daemon | Keeps the original small Go webapp proposal while using the preferred daemon language | Two backend languages and runtimes; web auth and migrations still need implementation | Provisional webapp proposal with the selected daemon language |
+| Go webapp + Python daemon | Keeps the original small Go webapp proposal while using the preferred daemon language | Two backend languages and runtimes; custom web authentication and migration orchestration | Historical alternative to the selected Django implementation |
 | Python/Django webapp + Python daemon | Django supplies auth, permissions, forms, ORM, migrations, and SQLite/MySQL support; Python can supervise subprocesses | Python runtime and production app server; framework knowledge and dependencies | Strong webapp option if one backend language is preferred throughout |
 | Go for both components | Standard HTTP/TLS server, HTML templating, SQL interface, and process APIs; compiled deployment; one application language | Accounts, sessions, forms, permissions, and migration orchestration need deliberate implementation | Earlier recommendation; superseded by the user's Python daemon preference |
 | PHP framework + PHP or Go daemon | Established server-rendered web ecosystem; PHP offers process-control facilities | CLI daemon lifecycle is less aligned with a conventional PHP web deployment; using Go adds a second backend language | Viable with existing PHP expertise, not the baseline |
@@ -35,10 +35,9 @@ Evidence: [Go HTTP/TLS](https://pkg.go.dev/net/http),
 Go is not automatically safer because it uses fewer packages. Django already
 provides substantial web security behavior, including CSRF protection and template
 escaping; rebuilding that behavior carelessly would erase Go's operational gains.
-M1 therefore includes authentication and authorization tests before VPN control is
-exposed. See [Django's security overview](https://docs.djangoproject.com/en/5.2/topics/security/).
+Django supplies authentication and authorization primitives. See [Django's security overview](https://docs.djangoproject.com/en/5.2/topics/security/).
 
-## Provisional web implementation
+## Historical Go web design
 
 If Go is chosen for the webapp, use `net/http` with explicit routes and timeouts,
 `html/template`, ordinary HTML forms, and plain CSS. Go's HTML templates provide contextual
@@ -48,15 +47,12 @@ escaping; keep templates trusted and never mark user input as safe HTML.
 Use JavaScript only for conveniences such as periodic status refresh. Avoid a
 SPA, CSS preprocessor, CSS framework, or Node build pipeline initially. Nginx or
 Apache runs inside the webapp container, handling browser TLS and static files,
-and proxies application requests to a loopback-only listener. Nginx is the proposed
-default; the exact server remains open. Overwrite forwarding headers at the proxy
+and proxies application requests to a loopback-only listener. The historical proposal
+used Nginx. The implemented webapp uses Apache/mod_wsgi. Overwrite forwarding headers at the proxy
 and trust them only from that local proxy connection.
 [Nginx proxy documentation](https://nginx.org/en/docs/http/ngx_http_proxy_module.html).
 
-Use a currently supported Go release and pin its patch version during M1. The
-current release history lists the Go 1.27 series; support lasts until two newer
-major releases exist. Recheck before building rather than freezing a planning
-document's patch number. [Go release policy](https://go.dev/doc/devel/release).
+Go release support lasts until two newer major releases exist. [Go release policy](https://go.dev/doc/devel/release).
 
 ## Database implementation for the Go webapp option
 
@@ -72,12 +68,11 @@ makes every SQL statement portable.
 in the Docker build stage, using compatible Linux builder/runtime libraries;
 do not require a Windows compiler installation. The web binary is not promised
 to be fully static. The Python daemon does not use either database driver.
-A pure-Go SQLite driver is an alternative if cross-compiling becomes important; reassess its
-dependencies and maintenance before changing the baseline.
+Pure-Go SQLite drivers offer another cross-compilation option.
 
 SQLite is suitable for a small, single-webapp installation with persistent local
-storage. Enable foreign keys for every connection, use short transactions and
-bounded busy waits, and test WAL mode with the selected SQLite build. WAL supports
+storage. Foreign keys, short transactions and bounded busy waits are database
+integration considerations. WAL supports
 reader/writer concurrency but still has one writer and requires shared local
 storage semantics. Do not put its files on a network share or scale the webapp
 to multiple replicas in this first design.
@@ -86,7 +81,7 @@ to multiple replicas in this first design.
 
 Use the official MySQL image rather than maintaining a database Dockerfile.
 The scaffold uses the supported `8.4` line as a development baseline; it does not
-claim this is the newest LTS. Select a tested patch and image digest for release.
+claim this is the newest LTS.
 The image supports password files and only initializes users/databases on an
 empty data volume. [Official image documentation](https://github.com/docker-library/docs/blob/master/mysql/README.md).
 
@@ -109,24 +104,22 @@ Use explicit request validation; Python type hints do not validate incoming JSON
 
 Require control-client certificates and check the authorized client identity.
 The implemented v2 design persists desired work in the webapp database before
-delivery. Daemon ACKs are atomic but temporary and bound to a boot/session;
-serialize snapshot acceptance with reconciliation. See the v2 API contract.
+delivery. Daemon ACKs follow a durable owner-bound snapshot commit; transport
+requests and observations remain boot-bound. See the v2 API contract.
 Use `cryptography` for certificate/CRL inspection and verification where the daemon
 must reject missing, expired, or invalid trust material before starting OpenVPN.
 Parsing a certificate or CRL is not itself signature verification.
 [X.509 and CRL APIs](https://cryptography.io/en/latest/x509/reference/).
 
-The proposed direct Python dependencies are `aiohttp` and `cryptography`; both
-have transitive dependencies that must be pinned in a reproducible lock file.
+The direct Python dependencies are `aiohttp` and `cryptography`, using Ubuntu packages.
 The daemon needs Python plus OpenVPN at runtime, but no ORM, database driver,
-task broker, or web UI framework. Pin tested stable versions and container images
-during M1; use compatible prebuilt wheels where available.
+task broker, or web UI framework.
 
 Communicate with OpenVPN through its Unix management sockets rather than adding
 a second OpenVPN control protocol.
 [OpenVPN management interface](https://openvpn.net/community-docs/management-interface/).
 
-## Webapp security dependencies if Go is selected
+## Historical Go security dependencies
 
 Use Go's certificate/CRL primitives in the webapp for the proposed per-instance PKI; use supported
 OpenVPN tooling for OpenVPN-specific static key formats. Keep algorithm choices
@@ -134,8 +127,7 @@ within established library implementations, not handwritten cryptography.
 [Go X.509 primitives](https://pkg.go.dev/crypto/x509).
 
 The initial non-standard Go webapp dependencies should be the two database drivers and
-`golang.org/x/crypto` for Argon2id password hashing. Pin reviewed versions and retain
-the lock files. Follow current password-hashing guidance and bound login work to
+`golang.org/x/crypto` for Argon2id password hashing. Follow current password-hashing guidance and bound login work to
 avoid resource exhaustion. [OWASP password storage guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
 
 Go includes cross-origin request protection in supported releases. Combine it

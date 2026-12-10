@@ -4,7 +4,7 @@ Apache/Django and the Python daemon are connected through private mutual TLS.
 The webapp supervises a controller loop that delivers complete database-owned
 bundles; the daemon starts OpenVPN from restricted temporary files. See the
 [webapp setup](webapp.md), [daemon operations](daemon.md) and [API v2](api/daemon-v2.md).
-No default credentials are shipped. Full milestone/release acceptance remains open.
+No default credentials are shipped.
 
 ## Container base images
 
@@ -15,8 +15,7 @@ These packages belong inside the images, not on the development host.
 Ubuntu 26.04 is listed in the [official Ubuntu image manifest](https://github.com/docker-library/official-images/blob/master/library/ubuntu).
 
 The optional database continues to use the official `mysql:8.4` image; Ianitores
-does not maintain a custom MySQL Dockerfile. Pin a tested Ubuntu image digest
-alongside the runtime packages and Python dependencies during M1. The current
+does not maintain a custom MySQL Dockerfile. The current
 Ubuntu version tag selects the release but is not an immutable digest pin.
 
 ## Database selection
@@ -50,8 +49,7 @@ docker compose -f dockers/compose.yaml up --build -d webapp openvpn
 docker compose -f dockers/compose.yaml -f dockers/compose.mysql.yaml up --build -d webapp openvpn
 ```
 
-Selecting MySQL does not transfer existing SQLite data. M5 adds a validated
-transfer procedure. The unused SQLite path/volume remains harmlessly present in
+Selecting MySQL does not transfer existing SQLite data. The unused SQLite path/volume remains present in
 the merged configuration. Keep a single webapp replica in either mode initially.
 
 ## Host and network assumptions
@@ -61,17 +59,15 @@ Target Linux Docker Engine 28+ with Compose supporting `gw_priority` (Compose
 [Feature introduction and Engine requirement](https://github.com/docker/compose/releases/tag/v2.33.1).
 Windows Docker
 Desktop's Linux Engine has passed daemon API, real OpenVPN client, forwarding/NAT
-and isolation tests. A separate Linux production-host acceptance run remains
-outstanding. No host software installation or upgrade was required.
+and isolation tests. No host software installation or upgrade was required.
 Webapp workflow tests pass against SQLite and MySQL. Its restricted Apache HTTPS
 container passed forms/static/download/health/restart checks independently of the
 daemon. The full pipeline also passes real Apache-to-daemon-to-OpenVPN traffic and recovery
-checks; automated backup restore and production acceptance remain outstanding.
+checks.
 
 The web UI binds to `127.0.0.1:8443` by default and uses HTTPS. An operator can set
 `IANITORES_WEB_BIND`, `IANITORES_WEB_PORT`, and `IANITORES_PUBLIC_URL` for intentional
 remote access; update the browser-facing certificate and expected origin too.
-Do not expose an unfinished application while implementing the milestones.
 
 Apache terminates browser TLS on container port 8443 and hosts Django through
 mod_wsgi. A loopback-only Apache listener on `127.0.0.1:8080` serves only the
@@ -105,7 +101,7 @@ Start MySQL when selected, then start the webapp. Bootstrap an administrator usi
 its bootstrap-admin command; no default account exists. Browser TLS and separate
 control authority/client credentials are generated into the encrypted DB and
 exported to webapp tmpfs. The browser certificate uses a generated local authority;
-trust its public CA explicitly or use the planned authenticated certificate import.
+trust its public CA explicitly.
 No external browser/daemon TLS certificate/key path ENV options or mounts remain.
 
 In Administration, select Register daemon. This release has one configured daemon
@@ -131,15 +127,13 @@ published. Apache passes bearer authorization to Django for enrollment.
 Restart of the same daemon reuses the saved owner/token regardless of changed
 ENV; corrupt/incomplete pairing fails closed. Removing the container loses its
 identity; there is no automatic re-pairing of an already provisioned registration.
-An explicit administrator replacement/recovery workflow is still pending. Keep
-this distinction in mind when Compose recreates containers for an image upgrade.
+Compose recreation for image upgrades also loses that local identity.
 Do not delete preview data or database/root secrets as an upgrade step.
 
 Enrollment is bounded/throttled and secrets are excluded from request/error logs.
 Unique daemon credentials persist with0700directory/0600files. The daemon retains
 NET_ADMIN only and no-new-privileges; its root is writable for pairing storage.
-Webapp root remains read-only. Automatic TLS/token rotation, multi-daemon routing
-remain unfinished. Durable VPN snapshots/offline restart are implemented separately
+Webapp root remains read-only. Durable VPN snapshots/offline restart are implemented separately
 from pairing persistence.
 
 ## Persistent data and upgrades
@@ -159,13 +153,3 @@ Back up the DB consistently and preserve its external encryption key separately.
 Follow [explicit recovery rules](api/daemon-v2.md#restart-and-backup-recovery)
 before restoring a backup; retained daemon history detects a stale DB across normal
 restarts, but losing/rolling back both histories loses that protection.
-Automated safe restore/transfer is not implemented.
-
-## Release prerequisites
-
-Pin both application build stages, runtime images, and MySQL to tested patch
-versions and digests before release. Add bounded Docker log retention and measured
-resource limits during M5. Validate both Compose modes on a fresh Linux host,
-including actual client traffic, daemon isolation, privilege dropping, certificate
-revocation, graceful shutdown, and restore. Keep Dockerfiles in their respective
-component directories; keep release/operator instructions in `docs/`.

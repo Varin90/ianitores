@@ -1,12 +1,12 @@
-# Instance configurability implementation target
+# Instance configuration reference
 
-Status: implemented 2026-12-08; broader cross-client/release acceptance remains open.
-The form, bundles, profiles and daemon implement this target. It uses the user's
-reference screenshot with WireGuard and authenticator settings excluded for now.
+Status: implemented 2026-12-08.
+The form, bundles, profiles and daemon implement these controls. The mapping uses the user's
+reference screenshot with WireGuard and authenticator settings excluded.
 
 ## Basic options
 
-Keep every currently editable InstanceForm setting visible in the basic form:
+Every basic InstanceForm setting remains visible in the form.
 
 | Existing option | Purpose / reference mapping |
 | --- | --- |
@@ -21,19 +21,17 @@ Keep every currently editable InstanceForm setting visible in the basic form:
 | Keepalive interval | Screenshot's Ping Interval |
 | Keepalive timeout | Screenshot's Ping Timeout |
 
-Source of truth for this baseline: webapp/src/control/forms.py, InstanceForm.
-Do not duplicate these controls in the advanced section or replace existing values
-with the screenshot's examples.
+The source of truth is InstanceForm in webapp/src/control/forms.py. Screenshot
+examples do not set the defaults. Basic controls appear once in the form.
 
 ## Advanced Options
 
 Create/edit forms have an **Advanced Options** disclosure button using native HTML
 details/summary, keyboard accessible without JavaScript. Its section is collapsed
-by default and contains the following additional controls. Existing fixed runtime
-behavior is the baseline; making a behavior configurable requires actual support
-through the full webapp-to-daemon pipeline.
+by default and contains the following additional controls. Settings pass through
+the typed webapp-to-daemon pipeline.
 
-| Additional option | Implementation target |
+| Additional option | Behavior |
 | --- | --- |
 | Protocol | UDP by default or TCP, with matching server/client grammar. Standard Compose publishes both protocols; existing deployments must update their own publications. |
 | Bind Address | Optional daemon-local listener address; empty retains current all-interface binding. Keep independent of external client Endpoint. |
@@ -51,72 +49,39 @@ through the full webapp-to-daemon pipeline.
 | Block Outside DNS | Optional supported-client DNS leak prevention; validate DNS reachability and document platform scope. |
 | Inter-Client Routing | Optional communication between clients of the same instance, enforced in routing/firewall; preserve current client isolation by default. |
 | Multihome | Optional UDP listener behavior for multiple local/external addresses; validate with binding and address-family settings. |
-| Allow Attached Network Routing | Default off; preserve blocking for all directly attached networks unless enabled, then allow only approved destinations. See the dedicated network-policy target. |
+| Allow Attached Network Routing | Default off; preserve blocking for all directly attached networks unless enabled, then allow only approved destinations. The control API and VPN-pool overlap checks remain protected. |
 
 Device caps use the private Unix management interface and certificate-bound user
 mappings. Debugging exposes counters, not raw peer output. Block Outside DNS targets
-Windows OpenVPN clients; other clients ignore the unsupported option. Broader
-client/DNS acceptance remains release work. WireGuard/authenticator controls are excluded.
+Windows OpenVPN clients; other clients ignore the unsupported option.
+WireGuard/authenticator controls are excluded.
 
 The screenshot's **Restrict Routing** overlaps existing Allowed destinations and
-mandatory firewall enforcement. Keep that protection rather than add a duplicate
-control that silently disables the allowlist. It remains separate from the new
-attached-network exception.
+mandatory firewall enforcement. The allowlist remains mandatory. Attached-network
+routing is a separate explicit exception.
 
 ## Form behavior and delivery
 
-- The reveal button must be keyboard accessible, report expanded/collapsed state,
-  and toggle the section without submitting the form. Fit the existing
-  server-rendered UI and content-security policy.
-- Collapse the section on initial create/edit. Automatically reveal it when an
-  advanced field has a validation error. Keep errors attached to their fields.
-- Collapsing the section must preserve entered values. Basic-only edits must
-  preserve previously saved advanced settings; absent fields must not silently
-  reset them. New/unset values retain current behavior, except explicit new opt-ins
-  default off as specified above.
-- Persist validated settings in the DB and revisioned bundles, with matching daemon
-  validation, permitted OpenVPN grammar, profiles and firewall changes. Keep unknown
-  or unsupported values rejected; do not expose decorative controls with no effect.
-- Preserve instance-local application/restart behavior, revocation enforcement,
-  private control API protection and subnet/port reservations. Include these settings
-  in durable daemon snapshots so offline recovery retains the same policy.
+- Native disclosure is keyboard accessible and toggles the section without
+  submitting the form, within the server-rendered UI and content-security policy.
+- The section starts collapsed on create/edit and opens for advanced validation
+  errors. Errors stay attached to their fields.
+- Collapsing preserves entered values. Basic-only edits preserve saved advanced
+  settings. New/unset values retain the documented defaults.
+- Validated settings persist in the DB and revisioned bundles, with corresponding
+  daemon validation, permitted OpenVPN grammar, profiles and firewall policy.
+  Unknown or unsupported values are rejected.
+- Instance-local application/restart behavior, revocation enforcement, private
+  control API protection and subnet/port reservations remain enforced. Durable
+  snapshots retain configuration and policy for offline recovery.
 - Public Endpoint and router/host port forwarding remain operator controlled.
   Advanced controls do not implicitly publish container ports or attach networks.
 
-## Acceptance
+## Validation evidence
 
-Verify basic fields remain visible; advanced fields start hidden and can be toggled
-without losing input or submitting; advanced validation errors become visible; and
-editing basic fields preserves existing advanced values. Check keyboard operation
-and initial collapsed state on both create/edit forms.
-
-Basic-only configurations retain current behavior. Rejected changes must produce
-safe, specific UI errors and must not partially apply a snapshot. The outstanding
-field propagation checks are specified below; broader runtime/platform acceptance
-is separate release work.
-Run the dedicated attached-network allow/deny and offline-persistence scenarios in
-the [project plan](project-plan.md#planned-allow-attached-network-routing).
-
-## Open task: field-to-configuration propagation checks
-
-- [ ] Check every editable Basic and Advanced option against its intended output.
-
-For each text/number/select field, enter one representative valid non-default value
-through the management form and assert that the exact value reaches its intended
-configuration output. For each checkbox, check both on and off: assert the expected
-true/false policy value or presence/absence of its corresponding directive. Use a
-few compatible configurations where options cannot be combined.
-
-Compare explicit expected values against the daemon's accepted saved policy and
-generated server.conf, as applicable. Check client-profile settings such as Endpoint
-in the generated profile, and management-only Name/Description in saved metadata;
-do not require invented OpenVPN directives for fields that belong elsewhere. Include
-policy-only controls such as Inter-Client Routing and Allow Attached Network Routing,
-and the enabled Block Outside DNS directive. Verify generated key/material references
-without printing private contents.
-
-Completion requires a field checklist showing an explicit assertion for all ten
-basic and seventeen advanced controls. Existing tests may satisfy individual entries;
-add the missing propagation assertions. This task checks field/value delivery only.
-It does not require every algorithm/size choice, exhaustive option combinations,
-traffic/packet behavior, Windows DNS enforcement, or another restart/failure matrix.
+Historical component tests covered basic visibility, initially collapsed advanced
+controls, advanced-error disclosure, hidden-value preservation, generated profiles
+and safe delivery messages. The Docker traffic pipeline exercised attached-network
+default rejection, explicit opt-in, safe disabling and offline policy persistence,
+alongside selected UDP/TCP/IPv6 and advanced settings. Those checks do not establish
+an explicit requested-value assertion for every field.

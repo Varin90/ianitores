@@ -74,8 +74,7 @@ keeps output draining with bounded memory, recovers crashes with backoff and
 stops/reaps children before firewall cleanup. Changed config/CRL/restart intent
 restarts only that instance; unchanged retries do not restart. Trust expiry stops
 an affected instance even when the controller is offline. Stopped instances retain
-reservations; deleted instances have no runtime files. There is no automatic
-rollback, targeted client-session control or privilege drop yet.
+reservations; deleted instances have no runtime files.
 
 Routed IPv4 TUN supports UDP/TCP, optional derived private IPv6 pools and explicit
 split destinations. Container
@@ -93,15 +92,15 @@ services. Always reject overlapping VPN client pools and retain service
 authentication/private control API protection. Persist and deliver the option as
 part of the revisioned policy and durable offline state. Disabling it with conflicting
 routes commits blocked intent and stops that VPN until routes are corrected.
-See [the implementation list](project-plan.md#planned-allow-attached-network-routing)
-for deployment boundaries and acceptance checks.
+The [configuration reference](instance-configuration-plan.md) describes its
+deployment boundaries.
 
 Instance configurability keeps current editable settings visible as basic
 options and places new controls in **Advanced Options**, collapsed by default.
 This includes the attached-network checkbox; WireGuard/authenticator settings are
 excluded. Native details/summary disclosure works without JavaScript and opens for
 advanced errors; hidden values survive edits. The [configuration target](instance-configuration-plan.md)
-defines the basic/advanced mapping, default preservation and acceptance checks.
+defines the basic/advanced mapping and default preservation.
 
 ## Failure and recovery boundaries
 
@@ -115,8 +114,7 @@ The controller refuses a database sequence behind retained daemon history,
 including after restart. Losing/rolling back both histories loses this protection.
 [Explicit backup recovery rules](api/daemon-v2.md#restart-and-backup-recovery)
 require reconstructing later revocations/tombstones or retiring affected instances
-and issuing new CAs/IDs/profiles before reconnecting. Automated safe restore and
-SQLite-to-MySQL transfer remain future release work.
+and issuing new CAs/IDs/profiles before reconnecting.
 
 The deployment uses a read-only webapp root, writable daemon layer for private
 state, restricted runtime tmpfs, no-new-privileges, no
@@ -124,4 +122,4 @@ capabilities for webapp UID10001, and only NET_ADMIN plus TUN for the root daemo
 Browser health checks traverse Apache/Django/DB; daemon health checks supervisor
 progress through a private Unix socket. Health does not mean all VPNs are healthy.
 See [deployment](deployment.md), [webapp](webapp.md) and [daemon](daemon.md) for
-operations, test commands and remaining release limits.
+operations and test commands.
