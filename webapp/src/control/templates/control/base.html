@@ -79,6 +79,7 @@
 </svg>
 </span>Activity</a>
 {% if user.is_superuser %}
+<a href="{% url 'daemons' %}" {% if section == 'daemons' or section == 'daemon-action' %}aria-current="page"{% endif %}><span aria-hidden="true"><svg><use href="#nav-server"/></svg></span>Daemons</a>
 <a class="admin-link" href="{% url 'administration' %}" {% if section == 'administration' %}aria-current="page"{% endif %}>
 <span aria-hidden="true">
 <svg>

@@ -4,7 +4,8 @@ This replaces v1; `/v1/*` endpoints are no longer served. The controller runs in
 the webapp container. The daemon has no database connection; accepted intent
 persists in its container writable layer. HTTPS 9443 is private; authenticate using
 a dedicated control CA, server
-DNS SAN `openvpn`, and client DNS SAN `ianitores-webapp`. Both parties verify TLS.
+SAN matching the administrator-approved daemon hostname/IP, and client DNS SAN
+`ianitores-webapp`. Both parties verify TLS.
 Browser sessions and VPN client certificates do not authorize this API.
 
 Provisioned daemons additionally require `Authorization: Bearer UNIQUE_PEER_TOKEN`
@@ -24,6 +25,9 @@ Pairing and snapshots survive ordinary restarts; removing the container loses bo
   "boot_id": "canonical-uuid-generated-at-each-daemon-start",
   "controller_id": null,
   "sequence": 0,
+  "revoked": false,
+  "generation": 1,
+  "trust_generation": 1,
   "instances": []
 }
 ```
@@ -36,6 +40,21 @@ After synchronization, `controller_id` identifies the bound controller and
 Observations are `unknown`, `stopped`, `starting`, `running`, `stopping`, or
 `failed`. A deleted instance reports observed `stopped` after cleanup. No key,
 configuration file, certificate subject, or raw OpenVPN output is returned.
+
+The controller maintains separate sequences and assignments per daemon. Unique-token
+boot confirmation must verify this endpoint over mTLS before normal delivery.
+
+## Registration revocation
+
+`PUT /v2/revoke` with JSON `{"generation": 2}` uses the existing mTLS identity and
+unique token. Generations are integers 2..2^31-1 and cannot decrease. The daemon
+persists a private owner-bound terminal marker, stops its VPN processes, then
+returns `{"revoked": true, "generation": 2}`. Repeating the same generation is
+idempotent. Ordinary status/snapshot requests are denied after revocation; the
+authenticated revocation endpoint remains available for lost-response retries.
+Revocation survives ordinary restart and prevents restoring running VPN intent.
+Management displays unconfirmed shutdown until it receives the matching generation.
+See [daemon management](../daemon-management.md) for replacement and fencing.
 
 ## Atomic snapshot
 

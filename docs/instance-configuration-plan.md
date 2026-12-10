@@ -7,6 +7,8 @@ reference screenshot with WireGuard and authenticator settings excluded.
 ## Basic options
 
 Every basic InstanceForm setting remains visible in the form.
+The form also includes the daemon assignment, fixed after instance creation;
+see [daemon management](daemon-management.md).
 
 | Existing option | Purpose / reference mapping |
 | --- | --- |

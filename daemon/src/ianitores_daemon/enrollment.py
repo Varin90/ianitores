@@ -3,9 +3,10 @@ import asyncio
 import base64
 import json
 import os
+import fcntl
 from pathlib import Path
 import ssl
-from uuid import uuid4
+from uuid import uuid4, UUID
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -24,6 +25,27 @@ def origin(value):
 
 def context(ca):
     return ssl.create_default_context(cadata=ca or None)
+
+
+def initial_owner():
+    ca = os.getenv('IANITORES_WEBAPP_CA_B64', '')
+    owner = {'webapp_url': origin(os.environ['IANITORES_WEBAPP_URL']),
+             'webapp_ca': base64.b64decode(ca, validate=True).decode() if ca else '',
+             'daemon_id': str(UUID(os.environ['IANITORES_DAEMON_ID'])), 'enrollment_id': str(uuid4())}
+    context(owner['webapp_ca'])
+    return owner
+
+
+def reset_unprovisioned():
+    """Explicit local operator correction, never a recovery for issued identity."""
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (STATE / 'bootstrap.lock').open('a') as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if any(path.name not in {'attempt.json', 'bootstrap.lock'} for path in STATE.iterdir()):
+            raise ValueError('Provisioned, corrupt or committed state cannot reopen bootstrap')
+        if (STATE / 'attempt.json').is_symlink():
+            raise ValueError('Unsafe bootstrap state')
+        atomic_write(STATE / 'attempt.json', json.dumps(initial_owner()).encode())
 
 
 async def exchange(owner, token, body):
@@ -51,28 +73,31 @@ async def provision():
                 raise ValueError('Corrupt provisioned identity')
     else:
         attempt = STATE / 'attempt.json'
-        if attempt.exists():
-            owner = json.loads(attempt.read_text())
-        else:
-            if any(STATE.iterdir()):
-                raise ValueError('Incomplete daemon identity; operator recovery required')
-            ca = os.getenv('IANITORES_WEBAPP_CA_B64', '')
-            owner = {'webapp_url': origin(os.environ['IANITORES_WEBAPP_URL']),
-                     'webapp_ca': base64.b64decode(ca, validate=True).decode() if ca else '',
-                     'daemon_id': os.environ['IANITORES_DAEMON_ID'], 'enrollment_id': str(uuid4())}
-            atomic_write(attempt, json.dumps(owner).encode())
         token = os.environ['IANITORES_INIT_TOKEN']
         while True:
             try:
-                result = await exchange(owner, token, {key: owner[key] for key in ('daemon_id', 'enrollment_id')} | {'boot_id': boot})
-                if set(result) != {'cert', 'key', 'ca', 'client_id', 'token', 'daemon_id'} or result['daemon_id'] != owner['daemon_id']:
-                    raise ValueError('Invalid issued identity')
-                owner.update(result)
-                atomic_write(saved, json.dumps(owner).encode())
+                with (STATE / 'bootstrap.lock').open('a') as guard:
+                    fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    if attempt.exists():
+                        owner = json.loads(attempt.read_text())
+                    else:
+                        if any(p.name != 'bootstrap.lock' for p in STATE.iterdir()):
+                            raise ValueError('Incomplete daemon identity; operator recovery required')
+                        owner = initial_owner()
+                        atomic_write(attempt, json.dumps(owner).encode())
+                    result = await exchange(owner, token, {key: owner[key] for key in ('daemon_id', 'enrollment_id')} | {'boot_id': boot})
+                    if (set(result) != {'cert', 'key', 'ca', 'client_id', 'token', 'daemon_id', 'trust_generation'} or
+                            result['daemon_id'] != owner['daemon_id'] or
+                            type(result['trust_generation']) is not int or result['trust_generation'] != 1):
+                        raise ValueError('Invalid issued identity')
+                    owner.update(result)
+                    atomic_write(saved, json.dumps(owner).encode())
                 break
-            except (aiohttp.ClientError, TimeoutError, ValueError):
+            except (aiohttp.ClientError, TimeoutError, ValueError, BlockingIOError):
                 await asyncio.sleep(3)
     # Materialize only from the saved unique identity, never from ENV file options.
+    if type(owner.get('trust_generation', 1)) is not int or owner.get('trust_generation', 1) != 1:
+        raise ValueError('Unsupported saved trust generation')
     for name, field in (('server.crt', 'cert'), ('server.key', 'key'), ('control-ca.crt', 'ca')):
         atomic_write(STATE / name, owner[field].encode())
     return owner, boot

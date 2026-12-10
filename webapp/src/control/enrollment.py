@@ -20,10 +20,8 @@ from .models import ControlLock, Daemon, Installation, LoginThrottle
 from django.utils import timezone
 
 
-@csrf_exempt
-@require_POST
 @transaction.atomic
-def enroll(request):
+def prepare(request):
     # No cookies or browser sessions authenticate this endpoint.
     if not request.is_secure() or len(request.body) > 4096:
         return JsonResponse({'error': 'Invalid enrollment'}, status=400)
@@ -34,7 +32,7 @@ def enroll(request):
         bucket.window_start, bucket.attempts = now, 0
     bucket.attempts += 1
     bucket.save()
-    if bucket.attempts > 60:
+    if bucket.attempts > 512:
         return JsonResponse({'error': 'Retry later'}, status=429)
     try:
         body = json.loads(request.body)
@@ -44,15 +42,20 @@ def enroll(request):
         attempt, boot = UUID(body['enrollment_id']), UUID(body['boot_id'])
     except (ValueError, TypeError, KeyError, Daemon.DoesNotExist):
         return JsonResponse({'error': 'Invalid enrollment'}, status=403)
+    peer_bucket, _ = LoginThrottle.objects.get_or_create(fingerprint='daemon:' + str(daemon.pk), defaults={'window_start': now})
+    if now - peer_bucket.window_start > timedelta(minutes=1):
+        peer_bucket.window_start, peer_bucket.attempts = now, 0
+    peer_bucket.attempts += 1
+    peer_bucket.save()
+    if peer_bucket.attempts > 60:
+        return JsonResponse({'error': 'Retry later'}, status=429)
     supplied = request.headers.get('Authorization', '')
     if daemon.encrypted_identity:
         identity = decrypt(daemon.encrypted_identity)
         if hmac.compare_digest(supplied.encode(), ('Bearer ' + identity['token']).encode()):
             if daemon.enrollment_id != attempt:
                 return JsonResponse({'error': 'Identity mismatch'}, status=403)
-            daemon.provisioned, daemon.boot_id = True, boot
-            daemon.save(update_fields=['provisioned', 'boot_id'])
-            return JsonResponse({'confirmed': True})
+            return daemon.pk, attempt, boot, identity['token']
         if daemon.provisioned or daemon.enrollment_id != attempt:
             return JsonResponse({'error': 'Already paired'}, status=403)
     initial = os.getenv('IANITORES_INIT_TOKEN', '')
@@ -71,10 +74,61 @@ def enroll(request):
         pair = issue(credentials['control_ca'], [urlsplit(daemon.origin).hostname])
         identity = {**pair, 'ca': credentials['control_ca']['ca_cert'],
                     'client_id': 'ianitores-webapp', 'token': secrets.token_urlsafe(32),
-                    'daemon_id': str(daemon.id)}
+                    'daemon_id': str(daemon.id), 'trust_generation': daemon.trust_generation}
         daemon.enrollment_id, daemon.boot_id = attempt, boot
         daemon.encrypted_identity = encrypt(identity)
         daemon.save()
+    identity.setdefault('trust_generation', daemon.trust_generation)
     response = JsonResponse(identity)
+    response['Cache-Control'] = 'no-store'
+    return response
+
+
+def probe(daemon, boot):
+    from .controller import Transport, identity
+    transport = Transport(daemon, allow_pending=True)
+    report = transport.request('/v2/status')
+    if (report.get('api_version') != 2 or report.get('boot_id') != str(boot) or
+            report.get('trust_generation', 1) != daemon.trust_generation or
+            report.get('controller_id') not in (None, identity())):
+        raise ValueError('Approved endpoint does not serve the requested owner/boot')
+    if daemon.provisioned and daemon.boot_id != boot and daemon.verified_address:
+        try:
+            previous = Transport(daemon, allow_pending=True, address=daemon.verified_address).request('/v2/status')
+        except (OSError, ValueError):
+            previous = None
+        if previous is not None and (previous.get('boot_id') != str(boot) or
+                previous.get('trust_generation', 1) != daemon.trust_generation):
+            raise ValueError('Another live boot remains at the previously verified endpoint')
+    return transport.last_address
+
+
+@csrf_exempt
+@require_POST
+def enroll(request):
+    prepared = prepare(request)
+    if isinstance(prepared, JsonResponse):
+        return prepared
+    ident, attempt, boot, token = prepared
+    daemon = Daemon.objects.get(pk=ident)
+    prior = (daemon.boot_id, daemon.provisioned, daemon.verified_address)
+    # No database lock is held during HTTPS verification. The live approved
+    # endpoint must demonstrate this exact boot with issued mTLS and unique token.
+    try:
+        address = probe(daemon, boot)
+    except Exception:
+        return JsonResponse({'error': 'Approved endpoint or boot not verified'}, status=409)
+    with transaction.atomic():
+        ControlLock.objects.select_for_update().get(pk=1)
+        daemon.refresh_from_db()
+        if (daemon.revoked or daemon.enrollment_id != attempt or
+                not hmac.compare_digest(decrypt(daemon.encrypted_identity)['token'], token)):
+            return JsonResponse({'error': 'Registration changed'}, status=409)
+        if (daemon.boot_id, daemon.provisioned, daemon.verified_address) not in (prior, (boot, True, address)):
+            return JsonResponse({'error': 'Concurrent boot confirmation; retry verification'}, status=409)
+        daemon.provisioned, daemon.boot_id = True, boot
+        daemon.verified_address = address
+        daemon.save(update_fields=['provisioned', 'boot_id', 'verified_address'])
+    response = JsonResponse({'confirmed': True})
     response['Cache-Control'] = 'no-store'
     return response

@@ -4,10 +4,27 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 from ianitores_daemon import enrollment
 
 
 class EnrollmentTests(unittest.IsolatedAsyncioTestCase):
+    async def test_explicit_correction_refuses_any_provisioned_or_committed_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            with patch.object(enrollment, 'STATE', state), patch.dict(os.environ, {
+                'IANITORES_WEBAPP_URL': 'https://corrected:8443', 'IANITORES_DAEMON_ID': str(uuid4()),
+                'IANITORES_WEBAPP_CA_B64': ''}):
+                enrollment.reset_unprovisioned()
+                attempt = json.loads((state / 'attempt.json').read_text())
+                self.assertEqual(attempt['webapp_url'], 'https://corrected:8443')
+                for name in ('identity.json', 'snapshots', 'revoked.json', 'server.key'):
+                    target = state / name
+                    target.write_text('corrupt still must not reopen bootstrap')
+                    with self.assertRaises(ValueError):
+                        enrollment.reset_unprovisioned()
+                    target.unlink()
+
     async def test_saved_owner_ignores_changed_environment_and_does_not_bootstrap(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory)

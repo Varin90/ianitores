@@ -122,6 +122,7 @@ class Settings:
     ports: frozenset
     peer_token: str = ''
     state: Path | None = None
+    trust_generation: int = 1
 
     @classmethod
     def environment(cls):

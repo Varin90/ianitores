@@ -35,7 +35,8 @@ async def serve():
     from .enrollment import provision, confirm
     owner, boot = await provision()
     settings = Settings.environment()
-    settings = replace(settings, peer_token=owner['token'], client_id=owner['client_id'])
+    settings = replace(settings, peer_token=owner['token'], client_id=owner['client_id'],
+                       trust_generation=owner.get('trust_generation', 1))
     if any(not re.fullmatch(r"/[A-Za-z0-9_./-]+", str(p)) for p in (settings.work, settings.runtime)):
         raise ValueError("State and runtime paths must use absolute, simple Unix paths")
     settings.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -86,12 +87,16 @@ async def serve():
 
 def main():
     parser = argparse.ArgumentParser(description="Ianitores OpenVPN daemon")
-    parser.add_argument("command", choices=("serve", "healthcheck"), nargs="?", default="serve")
+    parser.add_argument("command", choices=("serve", "healthcheck", "reset-unprovisioned"), nargs="?", default="serve")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     if args.command == "healthcheck":
         sys.exit(asyncio.run(healthcheck()))
     try:
+        if args.command == 'reset-unprovisioned':
+            from .enrollment import reset_unprovisioned
+            reset_unprovisioned()
+            return
         asyncio.run(serve())
     except Exception:
         # Exceptions from crypto/file libraries can include sensitive input.

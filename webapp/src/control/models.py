@@ -18,17 +18,8 @@ class Installation(models.Model):
     encrypted_credentials = models.BinaryField()
 
 
-class ControllerState(models.Model):
-    id = models.PositiveSmallIntegerField(primary_key=True, default=1)
-    sequence = models.PositiveBigIntegerField(default=0)
-    boot_id = models.CharField(max_length=36, blank=True)
-    last_contact = models.DateTimeField(null=True)
-    error = models.CharField(max_length=160, blank=True)
-
-
 class Daemon(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    slot = models.PositiveSmallIntegerField(default=1, unique=True)
     name = models.CharField(max_length=80)
     origin = models.URLField()
     enrollment_id = models.UUIDField(null=True)
@@ -36,6 +27,20 @@ class Daemon(models.Model):
     encrypted_identity = models.BinaryField(null=True)
     provisioned = models.BooleanField(default=False)
     revoked = models.BooleanField(default=False)
+    sequence = models.PositiveBigIntegerField(default=0)
+    observed_boot_id = models.CharField(max_length=36, blank=True)
+    verified_address = models.GenericIPAddressField(null=True, blank=True)
+    last_contact = models.DateTimeField(null=True)
+    error = models.CharField(max_length=160, blank=True)
+    shutdown_confirmed = models.BooleanField(default=False)
+    externally_fenced = models.BooleanField(default=False)
+    generation = models.PositiveIntegerField(default=1)
+    trust_generation = models.PositiveIntegerField(default=1)
+    replaces = models.OneToOneField('self', null=True, blank=True, on_delete=models.PROTECT,
+                                   related_name='replacement')
+
+    def __str__(self):
+        return self.name
 
 
 class Instance(models.Model):
@@ -43,7 +48,8 @@ class Instance(models.Model):
     name = models.CharField(max_length=80, unique=True)
     description = models.CharField(max_length=240, blank=True)
     endpoint = models.CharField(max_length=253)
-    port = models.PositiveIntegerField(unique=True, null=True)
+    port = models.PositiveIntegerField(null=True)
+    daemon = models.ForeignKey(Daemon, on_delete=models.PROTECT, related_name='instances')
     configuration = models.JSONField()
     desired_state = models.CharField(max_length=8, default="stopped", choices=[(s, s) for s in ("running", "stopped", "deleted")])
     revision = models.PositiveBigIntegerField(default=1)
@@ -63,6 +69,7 @@ class Instance(models.Model):
 
     class Meta:
         ordering = ["name"]
+        constraints = [models.UniqueConstraint(fields=['daemon', 'port'], name='unique_daemon_port')]
 
     def __str__(self):
         return self.name

@@ -6,7 +6,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model, password_validation
 from django.core.exceptions import ValidationError
 
-from .models import Instance, VPNGroup, VPNUser
+from .models import Instance, VPNGroup, VPNUser, Daemon
 from .options import DEFAULTS, CIPHERS, options, validate_options, pools, overlaps
 
 
@@ -57,6 +57,7 @@ def validate_configuration(config):
 
 
 class InstanceForm(forms.Form):
+    daemon = forms.ModelChoiceField(queryset=Daemon.objects.none(), help_text='Host assignment is fixed after creation. Retire and recreate to use a different host.')
     name = forms.CharField(max_length=80)
     description = forms.CharField(max_length=240, required=False)
     endpoint = forms.CharField(max_length=253, help_text="Public hostname or IPv4 address used by VPN clients.")
@@ -87,8 +88,15 @@ class InstanceForm(forms.Form):
 
     def __init__(self, data=None, *args, **kwargs):
         initial = kwargs.get('initial', {})
+        eligible = Daemon.objects.filter(revoked=False)
         if data is not None:
             data = data.copy()
+            if 'daemon' not in data:
+                selected = initial.get('daemon')
+                if selected is None and eligible.count() == 1:
+                    selected = eligible.first().pk
+                if selected is not None:
+                    data['daemon'] = str(selected)
             complete = data.get('_advanced_present') == '1'
             for name, default in DEFAULTS.items():
                 if name not in data and not (complete and type(default) is bool):
@@ -96,6 +104,9 @@ class InstanceForm(forms.Form):
                     if value is not None:
                         data[name] = value
         super().__init__(data, *args, **kwargs)
+        self.fields['daemon'].queryset = eligible
+        if not initial.get('daemon') and eligible.count() == 1:
+            self.fields['daemon'].initial = eligible.first().pk
 
     @property
     def basic_fields(self):
@@ -132,8 +143,23 @@ class InstanceForm(forms.Form):
     def for_instance(cls, instance, data=None):
         c = instance.configuration
         return cls(data=data, initial={"name": instance.name, "description": instance.description, "endpoint": instance.endpoint,
+                   'daemon': instance.daemon_id,
                    **c, **options(c), "allowed_destinations": "\n".join(c["allowed_destinations"]), "dns_servers": " ".join(c["dns_servers"]),
                    "keepalive_interval": c["keepalive"]["interval"], "keepalive_timeout": c["keepalive"]["timeout"]})
+
+
+class DaemonForm(forms.Form):
+    name = forms.CharField(max_length=80)
+    origin = forms.CharField(max_length=200, help_text='Approved HTTPS origin, for example https://openvpn:9443. Certificate names follow this hostname.')
+    externally_fenced = forms.BooleanField(required=False, label='I have stopped or isolated the old daemon externally',
+        help_text='Replacement only: declare this only after preventing the old host from serving VPN clients. Unreachability is insufficient.')
+
+    def clean_origin(self):
+        from .destinations import approved_origin
+        try:
+            return approved_origin(self.cleaned_data['origin'])
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from None
 
 
 class VPNUserForm(forms.ModelForm):

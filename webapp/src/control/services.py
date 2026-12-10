@@ -30,7 +30,7 @@ def audit(actor, action, target):
 def check_reservations(instance):
     config = instance.configuration
     validate_configuration(config)
-    active = Instance.objects.exclude(desired_state="deleted").exclude(pk=instance.pk)
+    active = Instance.objects.filter(daemon_id=instance.daemon_id).exclude(desired_state="deleted").exclude(pk=instance.pk)
     if active.count() >= 16:
         raise ValidationError("At most 16 active instances are supported.")
     subnet = ipaddress.IPv4Network(config["subnet"])
@@ -40,7 +40,7 @@ def check_reservations(instance):
             raise ValidationError("Port, interface or VPN subnet is already reserved.")
         if any(overlaps(ipaddress.ip_network(n), p) for n in config['allowed_destinations'] for p in pools(other.configuration)) or any(overlaps(ipaddress.ip_network(n), p) for n in other.configuration['allowed_destinations'] for p in pools(config)):
             raise ValidationError("An approved destination overlaps another VPN instance.")
-    if instance._state.adding and Instance.objects.count() >= 256:
+    if instance._state.adding and Instance.objects.filter(daemon_id=instance.daemon_id).count() >= 256:
         raise ValidationError("At most 256 instance identities including tombstones are supported.")
     if Instance.objects.filter(name=instance.name).exclude(pk=instance.pk).exists():
         raise ValidationError("An instance with this name already exists.")
@@ -72,6 +72,12 @@ def save_instance(actor, data, instance_id=None):
     instance = Instance.objects.get(pk=instance_id) if instance_id else Instance()
     if instance.desired_state == "deleted":
         raise ValidationError("Retired instances cannot be edited.")
+    daemon = data['daemon']
+    if daemon.revoked:
+        raise ValidationError('Daemon has been revoked.')
+    if instance_id and instance.daemon_id != daemon.pk:
+        raise ValidationError('Host assignment is fixed. Retire and recreate the instance on the new daemon.')
+    instance.daemon = daemon
     instance.name, instance.description, instance.endpoint = data["name"], data["description"], data["endpoint"]
     instance.configuration, instance.port = data["configuration"], data["configuration"]["port"]
     check_reservations(instance)
@@ -95,6 +101,8 @@ def instance_action(actor, instance_id, action):
         raise ValidationError("Instance is already retired.")
     if action not in ("start", "stop", "restart", "retire", "renew-crl"):
         raise ValidationError("Unsupported action.")
+    if action in ('start', 'restart') and instance.daemon.revoked:
+        raise ValidationError('Cannot start instances on a revoked daemon.')
     instance.revision += 1
     if action in ("start", "restart") and min(instance.certificate_expires, instance.crl_expires) <= timezone.now():
         raise ValidationError("Renew expired trust material before requesting a start or restart.")
@@ -116,7 +124,7 @@ def instance_action(actor, instance_id, action):
 
 
 def has_grant(user, instance):
-    return user.enabled and instance.desired_state != "deleted" and user.vpn_groups.filter(instances=instance).exists()
+    return user.enabled and not instance.daemon.revoked and instance.desired_state != "deleted" and user.vpn_groups.filter(instances=instance).exists()
 
 
 def revoke_lost_grants():

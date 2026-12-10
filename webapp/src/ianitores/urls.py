@@ -3,6 +3,8 @@ from control import views
 from control.enrollment import enroll
 
 urlpatterns = [
+    path('administration/daemons/', views.daemons, name='daemons'),
+    path('administration/daemons/<uuid:daemon_id>/<str:action>/', views.daemon_action, name='daemon-action'),
     path("administration/daemon/register/", views.daemon_register, name='daemon-register'),
     path("api/enroll/", enroll),
     path("health/", views.health), path("login/", views.sign_in, name="login"), path("logout/", views.sign_out, name="logout"),

@@ -44,12 +44,16 @@ final grants/disabled users revoke device certificates and update signed full
 CRLs transactionally. Retirement preserves UUID history/tombstones and releases
 its port reservation. Management identities and VPN identities are separate.
 
-The controller captures all current bundles and tombstones under that same lock,
-allocating a durable increasing snapshot sequence. It sends outside the DB
+The controller captures each daemon's assigned bundles and tombstones under that
+same lock, allocating a durable increasing sequence per daemon. Eight delivery
+workers isolate active hosts; two separate workers retry terminal revocations.
+It sends outside the DB
 transaction over mutually verified TLS, then records only matching boot/sequence
 observations. It retries every two seconds without a broker. Accepted and applied
 revisions are distinct. Errors mark observations unknown; desired work remains in
-the DB. Apache hosts WSGI; a small parent supervises Apache and the controller,
+the DB. [Daemon management](daemon-management.md) defines immutable assignments,
+boot verification, endpoint restrictions and explicit replacement/fencing.
+Apache hosts WSGI; a small parent supervises Apache and the controller,
 stopping both if either exits unexpectedly. Docker init handles orphan reaping.
 
 The daemon exposes [API v2](api/daemon-v2.md). It restores accepted state with a fresh

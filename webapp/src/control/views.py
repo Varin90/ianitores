@@ -19,7 +19,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from . import bundles, services
 from .auth import permitted
-from .forms import AccountForm, DeviceForm, InstanceForm, VPNGroupForm, VPNUserForm
+from .forms import AccountForm, DeviceForm, InstanceForm, VPNGroupForm, VPNUserForm, DaemonForm
 from .models import AuditEvent, DeviceCertificate, Instance, LoginThrottle, VPNGroup, VPNUser
 
 
@@ -238,12 +238,58 @@ def administration(request):
 @require_POST
 @transaction.atomic
 def daemon_register(request):
+    from .daemon_services import register
+    form = DaemonForm(request.POST)
+    if form.is_valid():
+        try:
+            register(request.user, form.cleaned_data['name'], form.cleaned_data['origin'])
+            return redirect('daemons')
+        except ValidationError as exc:
+            form.add_error(None, exc)
+    return render(request, 'control/form.html', {'form': form, 'title': 'Register daemon'})
+
+
+@permitted(admin=True)
+def daemons(request):
     from .models import Daemon
-    services.lock()
-    if not Daemon.objects.exists():
-        Daemon.objects.create(name='OpenVPN daemon', origin=settings.DAEMON_URL)
-        services.audit(request.user, 'daemon.registered', settings.DAEMON_URL)
-    return redirect('administration')
+    from pathlib import Path
+    import base64
+    trust = Path('/run/ianitores/credentials/browser-ca.crt')
+    return render(request, 'control/daemons.html', {'daemons': Daemon.objects.order_by('name'),
+        'form': DaemonForm(initial={'origin': settings.DAEMON_URL}),
+        'daemon_ca': base64.b64encode(trust.read_bytes()).decode() if trust.exists() else ''})
+
+
+@permitted(admin=True)
+@require_http_methods(['GET', 'POST'])
+def daemon_action(request, daemon_id, action):
+    from .models import Daemon
+    from . import daemon_services
+    daemon = get_object_or_404(Daemon, pk=daemon_id)
+    if action not in ('revoke', 'replace', 'correct'):
+        return HttpResponse(status=404)
+    if action == 'revoke':
+        if request.method == 'POST':
+            daemon_services.revoke(request.user, daemon)
+            messages.success(request, 'Registration revoked. Remote shutdown will be confirmed only after acknowledgment.')
+            return redirect('daemons')
+        return render(request, 'control/confirm.html', {'title': 'Revoke ' + daemon.name,
+            'description': 'Stops delivery and requests durable remote shutdown. An unreachable daemon can keep running until contacted or fenced externally.', 'button': 'Revoke daemon'})
+    form = DaemonForm(request.POST or None, initial={'name': daemon.name, 'origin': daemon.origin})
+    if action == 'correct':
+        form.fields.pop('externally_fenced')
+    if request.method == 'POST' and form.is_valid():
+        try:
+            if action == 'replace':
+                daemon_services.register(request.user, form.cleaned_data['name'], form.cleaned_data['origin'],
+                    replaces=daemon, externally_fenced=form.cleaned_data['externally_fenced'])
+            else:
+                daemon_services.correct_unissued(request.user, daemon, form.cleaned_data['name'], form.cleaned_data['origin'])
+            return redirect('daemons')
+        except ValidationError as exc:
+            form.add_error(None, exc)
+    return render(request, 'control/form.html', {'form': form, 'title': action.title() + ' daemon',
+        'subtitle': 'Replacement retains the old registration and history. Retire old instances, then recreate instances and profiles on the new host.' if action == 'replace' else 'Only an unissued registration can be corrected.'})
 
 
 @permitted(admin=True)

@@ -7,7 +7,7 @@ from django.urls import reverse
 from django.contrib.auth import get_user_model
 from .tests import input_data
 from .forms import InstanceForm
-from .models import ControlLock, VPNUser, VPNGroup, ControllerState
+from .models import ControlLock, VPNUser, VPNGroup, Daemon
 from . import services, bundles
 from .controller import DeliveryError, unavailable
 from .options import ipv6_pool
@@ -87,5 +87,5 @@ class ConfigurationTests(TestCase):
         unavailable(DeliveryError('attached_network_routing_disabled', instance.id))
         instance.refresh_from_db()
         self.assertIn('Allow Attached Network Routing', instance.runtime_error)
-        self.assertIn('Attached destination', ControllerState.objects.get(pk=1).error)
+        self.assertIn('Attached destination', Daemon.objects.get().error)
         self.assertNotIn('private untrusted text', DeliveryError('private untrusted text').message)

@@ -99,8 +99,9 @@ unknown state when synchronization fails.
 - Support SQLite and MySQL with equivalent behavior and tested migrations.
 - Recover supervised processes after crashes and container restarts.
 
-The current deployment supports one webapp and one daemon container on one
-Linux Docker host. The daemon manages several OpenVPN processes. Each gets its
+The current deployment supports one webapp and up to eight active daemon
+registrations. Standard Compose launches one daemon. Each daemon manages several
+OpenVPN processes. Each process gets its
 own configuration, management socket, tunnel interface, UDP port, and subnet.
 Routed IPv4 TUN supports UDP/TCP and optional IPv6. The Compose scaffold reserves ten instance
 ports; this is a deployment default, not an architectural maximum.
@@ -190,7 +191,7 @@ suites covered crash recovery, isolation, strict input, roles and both DB modes.
 ## Credential ownership
 
 The [credential design](credential-bootstrap-plan.md) describes first-start
-generation, encrypted DB credentials, single-daemon enrollment and durable offline
+generation, encrypted DB credentials, multi-daemon enrollment and durable offline
 state. IANITORES_MAIN_SECRET is webapp-only. Shared IANITORES_INIT_TOKEN bootstraps
 an unprovisioned daemon, followed by a webapp-issued unique token and mTLS identity.
 The daemon retains its identity and accepted VPN state in its writable container

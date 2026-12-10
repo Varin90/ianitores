@@ -8,16 +8,19 @@ import signal
 import ssl
 import threading
 from urllib.parse import urlsplit
-import urllib.request
-import urllib.error
 import uuid
+import http.client
+import socket
+import concurrent.futures
+import time
 
 from django.conf import settings
 from django.db import close_old_connections, transaction
 from django.utils import timezone
 
 from . import bundles
-from .models import ControllerState, Instance, Daemon
+from .models import Instance, Daemon
+from .destinations import approved_origin, resolve, address_allowed
 from .services import lock
 
 DELIVERY_ERRORS = {
@@ -39,48 +42,66 @@ class DeliveryError(ValueError):
 
 
 class Transport:
-    def __init__(self):
+    def __init__(self, daemon=None, *, allow_pending=False, allow_revoked=False, address=None):
         from .crypto import decrypt
-        daemon = Daemon.objects.filter(revoked=False, encrypted_identity__isnull=False).first()
-        if daemon is None:
+        daemon = daemon or single_daemon()
+        if not daemon.encrypted_identity or (daemon.revoked and not allow_revoked) or (not daemon.provisioned and not allow_pending):
             raise ValueError('Waiting for registered daemon enrollment')
-        if daemon.origin != settings.DAEMON_URL:
-            raise ValueError('Unapproved daemon origin')
+        approved_origin(daemon.origin)
+        self.daemon = daemon
+        self.allow_revoked = allow_revoked
+        self.address = address
+        self.last_address = None
         self.token = decrypt(daemon.encrypted_identity)['token']
-        origin = urlsplit(settings.DAEMON_URL)
-        if origin.scheme != "https" or not origin.hostname or origin.username or origin.path or origin.query or origin.fragment:
-            raise ValueError("Daemon URL must be an HTTPS origin")
         context = ssl.create_default_context(cafile=settings.DAEMON_CA)
         context.load_cert_chain(settings.DAEMON_CERT, settings.DAEMON_KEY)
-        # A private control channel must never be redirected or use host proxies.
-        class NoRedirect(urllib.request.HTTPRedirectHandler):
-            def redirect_request(self, *args, **kwargs):
-                return None
-        self.client = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect(),
-                                                  urllib.request.HTTPSHandler(context=context))
+        self.context = context
 
     def request(self, path, body=None):
-        request = urllib.request.Request(settings.DAEMON_URL + path,
-                  data=json.dumps(body).encode() if body is not None else None,
-                  headers={"Content-Type": "application/json", 'Authorization': 'Bearer ' + self.token}, method="PUT" if body is not None else "GET")
+        if not self.allow_revoked and Daemon.objects.filter(pk=self.daemon.pk, revoked=True).exists():
+            raise ValueError('Daemon revoked')
+        # Connect only to an address validated in this resolution. Preserve the
+        # approved hostname for SNI/hostname verification; no DNS rebinding gap,
+        # proxies, redirects or daemon-supplied destinations.
+        if self.address is None:
+            hostname, port, address = resolve(self.daemon.origin)
+        else:
+            parsed = urlsplit(approved_origin(self.daemon.origin))
+            if not address_allowed(self.address):
+                raise ValueError('Previous endpoint no longer allowed')
+            hostname, port, address = parsed.hostname, parsed.port or 443, self.address
+        self.last_address = address
+        context = self.context
+        class PinnedHTTPS(http.client.HTTPSConnection):
+            def connect(self):
+                raw = socket.create_connection((address, port), timeout=5)
+                try:
+                    self.sock = context.wrap_socket(raw, server_hostname=hostname)
+                except BaseException:
+                    raw.close()
+                    raise
+        connection = PinnedHTTPS(hostname, port, timeout=5, context=context)
         try:
-            response = self.client.open(request, timeout=10)
-        except urllib.error.HTTPError as error:
-            if error.code not in (409, 422, 503):
-                raise
-            try:
-                detail = json.loads(error.read(4097))
-                ident = detail.get('instance_id')
-                if ident is not None:
-                    ident = str(uuid.UUID(ident))
-                raise DeliveryError(detail.get('code'), ident) from None
-            except (json.JSONDecodeError, TypeError, AttributeError):
-                raise DeliveryError('invalid_configuration') from None
-        with response:
+            connection.request('PUT' if body is not None else 'GET', path,
+                body=json.dumps(body).encode() if body is not None else None,
+                headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + self.token})
+            response = connection.getresponse()
             raw = response.read(256 * 1024 + 1)
             if len(raw) > 256 * 1024:
                 raise ValueError("Oversized daemon response")
+            if response.status not in (200, 202):
+                if response.status in (409, 422, 503):
+                    detail = json.loads(raw)
+                    ident = detail.get('instance_id')
+                    raise DeliveryError(detail.get('code'), str(uuid.UUID(ident)) if ident else None)
+                raise ValueError('Daemon request rejected')
             return json.loads(raw)
+        finally:
+            connection.close()
+
+
+def single_daemon():
+    return Daemon.objects.get(revoked=False)
 
 
 def identity():
@@ -88,20 +109,26 @@ def identity():
 
 
 @transaction.atomic
-def snapshot(status):
+def snapshot(status, daemon=None):
     lock()
-    state, _ = ControllerState.objects.get_or_create(pk=1)
+    state = Daemon.objects.get(pk=(daemon or single_daemon()).pk)
+    if state.revoked:
+        raise ValueError('Daemon revoked')
     if status["api_version"] != 2 or str(uuid.UUID(status["boot_id"])) != status["boot_id"]:
         raise ValueError("Unsupported daemon session")
     if status["controller_id"] not in (None, identity()):
         raise ValueError("Controller identity mismatch")
+    if status.get('trust_generation', 1) != state.trust_generation:
+        raise ValueError('Unconfirmed trust generation')
+    if state.provisioned and str(state.boot_id) != status['boot_id']:
+        raise ValueError('Unconfirmed daemon boot')
     if type(status["sequence"]) is not int or status["sequence"] > state.sequence:
         # Never silently fast-forward a restored database over live revocations.
         raise DeliveryError('database_behind')
     state.sequence += 1
     state.save()
     instances = []
-    for instance in Instance.objects.order_by("id"):
+    for instance in Instance.objects.filter(daemon=state).order_by("id"):
         bundle = instance.bundles.get(revision=instance.revision)
         instances.append({"manifest": bundle.manifest, "files": bundles.inspect(bundle)})
     return {"boot_id": status["boot_id"], "controller_id": identity(),
@@ -109,21 +136,23 @@ def snapshot(status):
 
 
 @transaction.atomic
-def observe(report, sent):
+def observe(report, sent, daemon=None):
     lock()
-    state = ControllerState.objects.get(pk=1)
-    if (state.sequence != sent["sequence"] or report["sequence"] != sent["sequence"] or
+    state = Daemon.objects.get(pk=(daemon or single_daemon()).pk)
+    if (state.revoked or state.sequence != sent["sequence"] or report["sequence"] != sent["sequence"] or
             report["boot_id"] != sent["boot_id"] or report["controller_id"] != identity()):
         raise ValueError("Stale daemon observation")
-    state.boot_id, state.last_contact, state.error = report["boot_id"], timezone.now(), ""
+    state.observed_boot_id, state.last_contact, state.error = report["boot_id"], timezone.now(), ""
     state.save()
     expected = {item["manifest"]["instance_id"]: item["manifest"]["revision"] for item in sent["instances"]}
+    if Instance.objects.filter(daemon=state, pk__in=expected).count() != len(expected):
+        raise ValueError('Cross-daemon observation')
     if {item["id"] for item in report["instances"]} != set(expected):
         raise ValueError("Incomplete daemon report")
     for item in report["instances"]:
         if item["accepted_revision"] != expected[item["id"]]:
             raise ValueError("Unexpected accepted revision")
-        Instance.objects.filter(pk=item["id"]).update(
+        Instance.objects.filter(pk=item["id"], daemon=state).update(
             observed_state=item["observed_state"], applied_revision=item["applied_revision"],
             accepted_revision=item["accepted_revision"], daemon_boot_id=report["boot_id"],
             runtime_error=item["error"] or "", diagnostics=item.get('diagnostics') or {},
@@ -131,32 +160,65 @@ def observe(report, sent):
 
 
 @transaction.atomic
-def unavailable(error=None):
+def unavailable(error=None, daemon=None):
     lock()
-    state, _ = ControllerState.objects.get_or_create(pk=1)
+    state = Daemon.objects.get(pk=(daemon or single_daemon()).pk)
     state.error = error.message if isinstance(error, DeliveryError) else "Daemon synchronization failed; check control TLS, connectivity and database recovery state."
     state.save()
-    Instance.objects.update(observed_state="unknown", applied_revision=None, accepted_revision=None)
+    instances = Instance.objects.filter(daemon=state)
+    instances.update(observed_state="unknown", applied_revision=None, accepted_revision=None)
     if isinstance(error, DeliveryError):
-        affected = Instance.objects.filter(pk=error.instance_id) if error.instance_id else Instance.objects.all()
+        affected = instances.filter(pk=error.instance_id) if error.instance_id else instances
         affected.update(runtime_error=error.message)
 
 
 def tick(transport):
-    sent = snapshot(transport.request("/v2/status"))
+    daemon = getattr(transport, 'daemon', None)
+    sent = snapshot(transport.request("/v2/status"), daemon)
     report = transport.request("/v2/snapshot", sent)
-    observe(report, sent)
+    observe(report, sent, daemon)
+
+
+def sync(daemon_id):
+    try:
+        close_old_connections()
+        daemon = Daemon.objects.get(pk=daemon_id)
+        if daemon.revoked:
+            if not daemon.shutdown_confirmed and daemon.encrypted_identity:
+                result = Transport(daemon, allow_pending=True, allow_revoked=True).request(
+                    '/v2/revoke', {'generation': daemon.generation})
+                if result.get('revoked') is True and result.get('generation') == daemon.generation:
+                    Daemon.objects.filter(pk=daemon.pk, revoked=True, generation=daemon.generation).update(
+                        shutdown_confirmed=True, error='Revoked; shutdown confirmed', last_contact=timezone.now())
+                    Instance.objects.filter(daemon=daemon).update(observed_state='stopped', applied_revision=None,
+                        runtime_error='Daemon registration revoked; shutdown confirmed')
+        elif daemon.provisioned:
+            tick(Transport(daemon))
+    except Exception as error:
+        # Never log network/crypto exception bodies or peer-provided text.
+        unavailable(error, Daemon.objects.get(pk=daemon_id))
+    finally:
+        close_old_connections()
 
 
 def run():
     stopped = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stopped.set())
-    while not stopped.is_set():
-        try:
+    # One supervised controller, bounded parallel I/O, at most one task per node.
+    # Poll finished futures without waiting on a failing node's network timeout.
+    pending, attempted = {}, {}
+    # Separate slots prevent accumulated unreachable revoked hosts from starving
+    # active delivery. Revocation retries rotate fairly and have no work queue.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool, concurrent.futures.ThreadPoolExecutor(max_workers=2) as revocations:
+        while not stopped.is_set():
             close_old_connections()
-            tick(Transport())
-        except Exception as error:
-            # Exception bodies may contain private bundle data or credentials.
-            unavailable(error)
-        stopped.wait(2)
+            pending = {key: value for key, value in pending.items() if not value[0].done()}
+            candidates = list(Daemon.objects.filter(revoked=False)) + list(Daemon.objects.filter(revoked=True, shutdown_confirmed=False))
+            for daemon in sorted(candidates, key=lambda node: attempted.get(node.pk, 0)):
+                if daemon.pk not in pending:
+                    if daemon.revoked and sum(revoked for _, revoked in pending.values()) >= 2:
+                        continue
+                    pending[daemon.pk] = ((revocations if daemon.revoked else pool).submit(sync, daemon.pk), daemon.revoked)
+                    attempted[daemon.pk] = time.monotonic()
+            stopped.wait(2)

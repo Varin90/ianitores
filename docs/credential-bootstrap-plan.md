@@ -1,7 +1,7 @@
 # Database-owned credentials and daemon enrollment
 
 Implementation recorded 2026-12-08. Vault/first-start HTTPS, removal of
-external browser/daemon certificate/key path ENV options, single-daemon registry
+external browser/daemon certificate/key path ENV options, multi-daemon registry
 and real INIT_TOKEN enrollment are implemented. The daemon saves its pairing and
 disables bootstrap reuse after provisioning; normal APIs require unique token and
 mTLS. Preview uses that flow with its existing MySQL data. No legacy installs need
@@ -288,9 +288,11 @@ saved owner binding remains authoritative during recovery.
 
 The Installation singleton stores public metadata, wrapped root and encrypted
 deployment credentials. The Daemon row stores approved origin, encrypted issued
-identity/token, enrollment and boot state. ControllerState is a singleton with
-sequence and observations. The controller sends complete snapshots for the single
-configured daemon and verifies approved-origin TLS plus unique peer credentials.
+identity/token, enrollment and boot state, per-daemon sequence/contact/error and
+revocation generation. Instance assignment is fixed to a daemon. The controller
+sends each daemon only its assigned bundles/tombstones and verifies approved-origin
+TLS plus unique peer credentials. Boot confirmation checks current and previous
+verified endpoints; [daemon management](daemon-management.md) describes the lifecycle.
 It captures DB work under the mutation lock and sends outside the transaction.
 
 The existing credential_store.rewrap primitive changes the wrapping secret while

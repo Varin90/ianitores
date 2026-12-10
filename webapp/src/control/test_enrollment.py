@@ -21,6 +21,10 @@ class EnrollmentTests(TestCase):
         self.environment.start()
         self.addCleanup(self.environment.stop)
         self.secret = secret
+        Daemon.objects.all().delete()
+        self.probe = patch('control.enrollment.probe', return_value='172.20.0.2')
+        self.probe.start()
+        self.addCleanup(self.probe.stop)
         self.client = Client(enforce_csrf_checks=True)
         self.daemon = Daemon.objects.create(name='test', origin=settings.DAEMON_URL)
         self.body = {'daemon_id': str(self.daemon.id), 'enrollment_id': str(uuid4()), 'boot_id': str(uuid4())}

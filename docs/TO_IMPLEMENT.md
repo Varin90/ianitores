@@ -5,7 +5,7 @@ component/deployment/API guides and agent context. This is the maintained regist
 of open work. Check items off only with implementation and relevant evidence.
 
 The current implementation includes the encrypted database vault, first-start
-HTTPS, single-daemon enrollment with unique peer credentials, durable snapshots,
+HTTPS, multi-daemon enrollment with unique peer credentials, durable snapshots,
 offline VPN restart, attached-network routing controls and ten basic/seventeen
 advanced fields. Earlier M1–M6 and B1–B5 plans combine completed and open work.
 Only their unresolved implementation and acceptance requirements appear here.
@@ -13,16 +13,26 @@ Historical Go/Nginx proposals and mockup delivery warnings are superseded.
 
 ## 1. Field-to-configuration propagation checks
 
-- [ ] Check every editable field through the management form using one valid
+- [x] Check every editable field through the management form using one valid
   non-default value for each text/number/select field and both states of every
   checkbox. Use a few compatible configurations where settings conflict.
-- [ ] Assert explicit expected values against the daemon's saved accepted policy
+- [x] Assert explicit expected values against the daemon's saved accepted policy
   and generated `server.conf`, as applicable. Check Endpoint in the client profile
   and Name/Description in management metadata. Check enabled Block Outside DNS and
   policy-only Inter-Client Routing and Allow Attached Network Routing. Verify
   private material references without printing private contents.
-- [ ] Maintain a field checklist identifying an explicit assertion for all fields.
+- [x] Maintain a field checklist identifying an explicit assertion for all fields.
   Reuse existing assertions and add missing ones.
+
+Completed 2026-12-10 in `dockers/tests/test_configuration_delivery.py`.
+`FIELD_OUTPUTS` maps all 27 fields to assertions and guards against newly added
+fields being missed. Tests POST create/edit forms, generate actual controller
+snapshots, accept and persist them through the daemon receiver, and inspect its
+materialized files. UDP on/off/on and TCP cases cover compatible values, both
+checkbox states and capped/uncapped device admission. No VPN process or HTTP
+transport is needed for these unit checks. Run `dockers/tests/configuration_unit.py`
+with Python and Docker using existing component images; the runner includes the
+27 existing webapp tests. All 30 tests passed on SQLite and MySQL 8.4.
 
 Basic fields are Name, Description, Endpoint, Port, Subnet, Allowed destinations,
 DNS servers, Max clients, Keepalive interval and Keepalive timeout.
@@ -39,38 +49,38 @@ matrix are outside this task.
 
 ## 2. Multiple daemons and operator lifecycle
 
-- [ ] Extend the singleton registry to multiple daemons. Provide an administrator
+- [x] Extend the singleton registry to multiple daemons. Provide an administrator
   Daemons view with name, stable UUID, approved API origin/DNS names, enrollment
   state, last contact and revoke/replace actions.
-- [ ] Add explicit instance-to-daemon assignment and per-daemon controller
+- [x] Add explicit instance-to-daemon assignment and per-daemon controller
   sequences, boot IDs, observations, delivery work and tombstones. Migrate the
   existing single-daemon installation to its default assignment while preserving
   history. Keep identity limits and host reservations per daemon. Document subnet
   allocation across hosts separately from local collision checks.
-- [ ] Deliver only assigned instances and relevant tombstones. Keep one supervised
+- [x] Deliver only assigned instances and relevant tombstones. Keep one supervised
   controller with bounded per-daemon work and failure isolation. Demonstrate two
   daemon containers receiving distinct tokens and assignments, with a failing
   daemon unable to block delivery to another.
-- [ ] Implement authenticated administrator revoke, replacement and recovery
+- [x] Implement authenticated administrator revoke, replacement and recovery
   operations, including explicit address/owner changes and container recreation or
   upgrade. A confirmed old registration must reject shared-token re-enrollment.
   Preserve revoked registrations and security history. Provide a controlled way to
   correct pinned initial inputs for an unprovisioned daemon without treating
   corrupt/provisioned state as fresh.
-- [ ] Verify approved endpoint and new boot over mTLS before activating enrollment
+- [x] Verify approved endpoint and new boot over mTLS before activating enrollment
   or delivering assigned bundles. Reject simultaneous live boots and identity
   replacement while the previous boot remains reachable. Unreachability alone
   must never authorize takeover. Distinguish response issuance, durable local
   provisioning and unique-token confirmation, retaining idempotent lost-response
   recovery.
-- [ ] Validate configurable management destinations with HTTPS scheme/port rules,
+- [x] Validate configurable management destinations with HTTPS scheme/port rules,
   no redirects, metadata/link-local rejection and deployment-configured allowed
   networks. Preserve intended Docker/LAN destinations and administrator-approved
   origins. Daemon-supplied origins must never override approval.
-- [ ] On daemon revocation, stop delivery and reject its credentials. Request stop
+- [x] On daemon revocation, stop delivery and reject its credentials. Request stop
   when reachable and expose unconfirmed shutdown when unreachable. Distribute
   revocation/trust generations and bound credential lifetime.
-- [ ] Extend multi-daemon/replacement acceptance for wrong, revoked and cross-daemon
+- [x] Extend multi-daemon/replacement acceptance for wrong, revoked and cross-daemon
   credentials, owner changes through ENV, wrong HTTPS trust, concurrent boot,
   interrupted enrollment and corrupt local identity. Reuse existing rejection and
   offline-recovery evidence where it already covers the requirement.
@@ -80,6 +90,24 @@ active moves. Any separately approved migration design must require stop
 acknowledgment/fencing and node-specific tombstones before another daemon starts
 the instance. Remote shutdown requires connectivity, and live-boot checks alone
 cannot fence a partitioned host holding copied credentials.
+
+Completed 2026-12-10. See [daemon management](daemon-management.md) for the
+implemented operator workflows and endpoint restrictions. The default singleton's
+assignment and sequence/history migrate intact. Eight active registrations have
+independent assignments, delivery and failures; revocations use separate workers.
+Replacement retains the old registration/tombstones, requires shutdown confirmation
+or explicit external fencing, and creates a new UUID. Instance assignments are
+immutable: recreate instances/profiles on the replacement; no live moves or
+automatic migration/failover. Revocation generations are terminal; certificates
+remain bounded to 90 days. Automatic renewal and staged trust/token rotation stay
+in section 3.
+
+Validation: 43 management/field-delivery and migration unit tests passed on each of
+SQLite and MySQL; all 24 daemon tests passed including real OpenVPN. Disposable Apache plus two genuinely
+enrolled daemon containers demonstrated distinct tokens/assignments, independent
+outage recovery, wrong-token/trust/boot rejection, durable revocation and explicit
+replacement. Current test details are recorded with the implementation evidence.
+The existing preview containers and data were not changed.
 
 ## 3. Credential lifecycle and deployment cleanup
 

@@ -46,6 +46,8 @@ def application(supervisor):
         if supervisor.settings.peer_token and not hmac.compare_digest(
                 request.headers.get('Authorization', '').encode(), ('Bearer ' + supervisor.settings.peer_token).encode()):
             return web.json_response({'error': 'Peer identity rejected'}, status=403)
+        if supervisor.revoked and request.path != '/v2/revoke':
+            return web.json_response({'error': 'Owner registration revoked'}, status=403)
         if active >= 32:
             return web.json_response({"error": "Service busy; retry later"}, status=503)
         active += 1
@@ -93,6 +95,17 @@ def application(supervisor):
 
     pending = set()
 
+    async def revoke(request):
+        body = strict_json(await request.read())
+        if not isinstance(body, dict) or set(body) != {'generation'}:
+            raise Invalid('Expected revocation generation')
+        if len(pending) >= 16:
+            raise web.HTTPServiceUnavailable()
+        task = asyncio.create_task(supervisor.revoke(body['generation']))
+        pending.add(task)
+        task.add_done_callback(lambda task: (pending.discard(task), task.exception() if not task.cancelled() else None))
+        return web.json_response(await asyncio.shield(task))
+
     async def shutdown(app):
         if pending:
             await asyncio.gather(*list(pending), return_exceptions=True)
@@ -101,6 +114,7 @@ def application(supervisor):
     app.on_cleanup.append(shutdown)
     app.router.add_get("/v2/status", status)
     app.router.add_put("/v2/snapshot", put)
+    app.router.add_put('/v2/revoke', revoke)
     return app
 
 

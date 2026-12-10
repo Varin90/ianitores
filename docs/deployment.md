@@ -104,9 +104,12 @@ exported to webapp tmpfs. The browser certificate uses a generated local authori
 trust its public CA explicitly.
 No external browser/daemon TLS certificate/key path ENV options or mounts remain.
 
-In Administration, select Register daemon. This release has one configured daemon
-origin (IANITORES_DAEMON_URL, default https://openvpn:9443). Registration cannot select
-arbitrary destinations. Copy the daemon ID and public CA configuration shown there
+Open the administrator Daemons page. A fresh database has a default registration
+from IANITORES_DAEMON_URL (https://openvpn:9443); review it before enrollment.
+Register additional approved HTTPS origins there. Destination CIDRs and ports are
+restricted by IANITORES_CONTROL_ALLOWED_NETWORKS and IANITORES_CONTROL_ALLOWED_PORTS.
+See [daemon management](daemon-management.md) for assignment, endpoint checks,
+revocation, replacement and initial-input correction. Copy each daemon ID and public CA configuration shown there
 to the daemon's deployment: IANITORES_DAEMON_ID, IANITORES_WEBAPP_URL and
 IANITORES_WEBAPP_CA_B64. The shared INIT_TOKEN is supplied externally and never
 redisplayed. The webapp URL must be reachable and covered by its certificate;
@@ -118,7 +121,8 @@ The daemon initiates verified HTTPS enrollment; redirects/proxies are disabled.
 The webapp returns a random unique peer token, daemon server pair and public
 control trust. The daemon atomically saves its owner/pairing under
 /var/lib/ianitores-daemon in the container writable layer and confirms using the
-unique token. A confirmed registration rejects INIT_TOKEN. Same-attempt pending
+unique token. The webapp verifies the requested boot over mTLS at the approved
+endpoint before confirmation and delivery. A confirmed registration rejects INIT_TOKEN. Same-attempt pending
 retries are idempotent; another enrollment attempt cannot replace the pairing.
 Normal control requests require the unique token and mTLS. No bootstrap listener
 exists on the daemon. API/DB remain private; only browser HTTPS and VPN UDP are

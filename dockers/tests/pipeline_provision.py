@@ -17,10 +17,12 @@ pair = issue(credentials['control_ca'], ['openvpn'])
 ident = str(uuid4())
 identity = {**pair, 'ca': credentials['control_ca']['ca_cert'], 'client_id': 'ianitores-webapp',
             'token': secrets.token_urlsafe(32), 'daemon_id': ident}
+Daemon.objects.all().delete()
+attempt = str(uuid4())
 Daemon.objects.create(id=ident, name='Pipeline', origin=settings.DAEMON_URL,
-                      encrypted_identity=encrypt(identity), provisioned=True)
+                      encrypted_identity=encrypt(identity), enrollment_id=attempt)
 owner = {**identity, 'webapp_url': 'https://webapp:8443', 'webapp_ca': credentials['browser_ca']['ca_cert'],
-         'enrollment_id': str(uuid4())}
+         'enrollment_id': attempt}
 path = Path('/daemon-secrets/identity.json')
 path.write_text(json.dumps(owner))
 path.chmod(0o600)

@@ -77,6 +77,7 @@
 <span class="eyebrow">OBSERVED STATE</span>
 <strong>{{ selected.observed_state|title }}</strong>
 <small>{{ selected.observed_at|default_if_none:"No daemon observation" }} {{ selected.runtime_error }}</small>
+<p class="small muted">Daemon: {{ selected.daemon.name }}</p>
 {% if selected.diagnostics %}<small>Diagnostics{% for name, value in selected.diagnostics.items %} · {{ name }}: {{ value }}{% endfor %}</small>{% endif %}
 </div>
 <div>

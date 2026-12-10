@@ -32,6 +32,29 @@ class PersistenceTests(unittest.IsolatedAsyncioTestCase):
         await self.supervisor.close()
         self.temp.cleanup()
 
+    async def test_revocation_is_durable_owner_bound_and_prevents_delivery(self):
+        from dataclasses import replace
+        await deliver(self.supervisor, self.ident, self.body)
+        self.assertEqual(await self.supervisor.revoke(2), {'revoked': True, 'generation': 2})
+        self.assertEqual(await self.supervisor.revoke(2), {'revoked': True, 'generation': 2})
+        with self.assertRaises(Invalid):
+            await deliver(self.supervisor, self.ident, {**self.body, 'revision': 2})
+        restored = Supervisor(self.settings, FakeNetwork())
+        await restored.restore()
+        self.assertTrue(restored.revoked)
+        self.assertEqual(restored.generation, 2)
+        with self.assertRaises(ValueError):
+            Supervisor(replace(self.settings, peer_token='another-owner'), FakeNetwork())
+        await restored.close()
+
+    async def test_revocation_storage_failure_stops_without_ack(self):
+        await deliver(self.supervisor, self.ident, self.body)
+        with patch('ianitores_daemon.supervisor.atomic_write', side_effect=OSError('full')):
+            with self.assertRaises(Invalid):
+                await self.supervisor.revoke(2)
+        self.assertTrue(self.supervisor.revoked)
+        self.assertTrue(self.supervisor.closing)
+
     async def test_restore_intent_retry_and_security_history(self):
         body = copy.deepcopy(self.body)
         body['config']['pki']['crl'] = self.ca.crl([123])

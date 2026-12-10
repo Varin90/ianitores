@@ -16,7 +16,7 @@ from .bundles import unpack
 from .config import Conflict, Invalid, fields, instance_id, integer, interface, ipv4_network
 from .openvpn import materialize
 from .options import pools, overlaps, device_limit
-from .state import SnapshotStore, canonical
+from .state import SnapshotStore, canonical, atomic_write
 
 LOG = logging.getLogger(__name__)
 
@@ -56,6 +56,17 @@ class Supervisor:
         self.last_tick = time.monotonic()
         self.store = SnapshotStore(settings.state or settings.work.parent / 'accepted',
                                    settings.client_id + ':' + settings.peer_token)
+        self.revocation_path = self.store.path.parent / 'revoked.json'
+        self.revoked = False
+        self.generation = 1
+        if self.revocation_path.exists():
+            if self.revocation_path.is_symlink() or self.revocation_path.stat().st_mode & 0o077:
+                raise ValueError('Unsafe revocation state')
+            record = json.loads(self.revocation_path.read_text())
+            if (set(record) != {'binding', 'generation'} or record['binding'] != self.store.binding or
+                    type(record['generation']) is not int or record['generation'] < 2):
+                raise ValueError('Invalid revocation state; operator recovery required')
+            self.revoked, self.generation = True, record['generation']
 
     def reservations(self, ident, body, desired, restoring=False):
         if body["desired_state"] == "deleted":
@@ -85,6 +96,8 @@ class Supervisor:
 
     def report(self):
         return {"api_version": 2, "boot_id": self.boot_id, "sequence": self.sequence,
+                'revoked': self.revoked, 'generation': self.generation,
+                'trust_generation': self.settings.trust_generation,
                 "controller_id": self.controller_id,
                 "instances": [self.status(i) for i in self.desired]}
 
@@ -102,7 +115,7 @@ class Supervisor:
         content = {k: v for k, v in snapshot.items() if k != 'boot_id'}
         digest = hashlib.sha256(canonical(content)).hexdigest()
         async with self.lock:
-            if self.closing:
+            if self.closing or self.revoked and not restoring:
                 raise Invalid('Daemon is stopping; no further state accepted', 'storage_unavailable')
             if snapshot["boot_id"] != self.boot_id:
                 raise Conflict("Stale daemon session; rediscover status")
@@ -149,6 +162,24 @@ class Supervisor:
             self.snapshot_hash = digest
             LOG.info("snapshot accepted sequence=%s instances=%s", self.sequence, len(desired))
             return True
+
+    async def revoke(self, generation):
+        integer(generation, 2, 2**31 - 1)
+        async with self.lock:
+            if generation < self.generation:
+                raise Conflict('Stale revocation generation')
+            self.revocation_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            try:
+                atomic_write(self.revocation_path, canonical({'binding': self.store.binding, 'generation': generation}))
+            except OSError:
+                self.closing, self.revoked = True, True
+                for ident, item in self.instances.items():
+                    await self.stop(ident, item)
+                raise Invalid('Revocation storage unavailable; daemon stopped', 'storage_unavailable') from None
+            self.revoked, self.generation = True, generation
+            for ident, item in self.instances.items():
+                await self.stop(ident, item)
+            return {'revoked': True, 'generation': generation}
 
     def status(self, ident):
         if ident not in self.desired:
@@ -286,7 +317,11 @@ class Supervisor:
                     discovered = time.monotonic()
                 async with self.lock:
                     for ident, body in self.desired.items():
-                        await self.reconcile(ident, body)
+                        if self.revoked:
+                            if ident in self.instances:
+                                await self.stop(ident, self.instances[ident])
+                        else:
+                            await self.reconcile(ident, body)
                 self.last_tick = time.monotonic()
                 await asyncio.sleep(0.5)
         finally:

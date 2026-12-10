@@ -169,7 +169,7 @@ the operator; the public `browser-ca.crt` is available in that runtime directory
 
 Browser and control CAs are separate; generated leaves have90day validity, correct
 SAN/purpose and strict TLS identifiers.
-Enrollment is available from Administration; register the configured daemon and
+Enrollment is available from the administrator Daemons page; register each daemon and
 supply its ID, webapp URL/public trust and shared init token to its deployment.
 Standard Compose now passes MAIN_SECRET and INIT_TOKEN from the host ENV/.env.
 External browser/daemon certificate-key path ENV options and mounts are removed.
@@ -196,11 +196,14 @@ are fixed internally; Compose changes the published browser port.
 
 Compose sets `IANITORES_DAEMON_DELIVERY=1` to supervise the controller alongside
 Apache. Standalone image runs default to disabled for independent inspection.
-`IANITORES_DAEMON_URL` defaults to `https://openvpn:9443`; the controller consumes
+`IANITORES_DAEMON_URL` defaults to `https://openvpn:9443` for the fresh default
+registration. Administrators approve further origins on the Daemons page, bounded
+by `IANITORES_CONTROL_ALLOWED_NETWORKS` and `IANITORES_CONTROL_ALLOWED_PORTS`;
+see [daemon management](daemon-management.md). The controller consumes
 internally managed control credentials and the issued peer token from the DB.
 The client verifies server TLS and forbids redirects
 and proxies. Delivery errors leave work pending and mark runtime state unknown.
-The controller persists sequence, current boot, last contact and latest error;
+Each daemon registration persists sequence, verified boot/address, last contact and latest error;
 Instance rows persist accepted/applied revisions, boot, observation time and error.
 
 Build-time dependencies use Ubuntu's maintained package set, without pip or host

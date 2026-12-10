@@ -1,0 +1,30 @@
+{% extends 'control/base.html' %}{% block title %}Daemons{% endblock %}{% block content %}
+<div class="page-heading"><div><h1>Daemons</h1><p class="muted">Host assignments, enrollment and ownership.</p></div></div>
+{% for daemon in daemons %}
+<section class="panel">
+<h2>{{ daemon.name }}</h2>
+<p>{{ daemon.origin }} · <code>{{ daemon.id }}</code></p>
+<p>{% if daemon.revoked %}Revoked — {% if daemon.shutdown_confirmed %}shutdown confirmed{% elif daemon.externally_fenced %}externally fenced by operator{% else %}shutdown unconfirmed{% endif %}{% elif daemon.provisioned %}Provisioned{% elif daemon.encrypted_identity %}Awaiting unique-token confirmation{% else %}Awaiting enrollment{% endif %}</p>
+<p>Last contact: {{ daemon.last_contact|default_if_none:"Not observed" }} · Sequence {{ daemon.sequence }} · Revocation generation {{ daemon.generation }} · Trust generation {{ daemon.trust_generation }}</p>
+<p class="muted">{{ daemon.error }}</p>
+{% if daemon.replaces_id %}<p>Replaces <code>{{ daemon.replaces_id }}</code></p>{% endif %}
+{% if not daemon.revoked %}
+<details><summary>Enrollment settings</summary>
+<p>Configure the shared INIT_TOKEN separately in deployment ENV. It is never displayed here.</p>
+<pre>IANITORES_DAEMON_ID={{ daemon.id }}
+IANITORES_WEBAPP_URL=https://webapp:8443
+IANITORES_WEBAPP_CA_B64={{ daemon_ca }}</pre>
+<p>The management origin must be reachable and covered by its certificate. Saved ownership overrides ENV after provisioning.</p>
+</details>
+<div class="actions">
+{% if not daemon.encrypted_identity %}<a class="button" href="{% url 'daemon-action' daemon.id 'correct' %}">Correct registration</a>{% endif %}
+<a class="button" href="{% url 'daemon-action' daemon.id 'revoke' %}">Revoke</a>
+</div>
+{% else %}<a class="button" href="{% url 'daemon-action' daemon.id 'replace' %}">Replace / recover</a>{% endif %}
+</section>
+{% empty %}<p>No registered daemons.</p>{% endfor %}
+<section class="panel form-panel"><h2>Register daemon</h2>
+<form method="post" action="{% url 'daemon-register' %}">{% csrf_token %}
+<p>{{ form.name.label_tag }} {{ form.name }}</p><p>{{ form.origin.label_tag }} {{ form.origin }} <span class="helptext">{{ form.origin.help_text }}</span></p>
+<button class="primary" type="submit">Register daemon</button></form></section>
+{% endblock %}
