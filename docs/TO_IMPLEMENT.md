@@ -259,6 +259,77 @@ Recovery must account for surviving daemon history. Losing both database and dae
 - [ ] Complete operator/release instructions with the implemented lifecycle and
   recovery procedures and record acceptance evidence against the final images.
 
+## 4. VPN group deletion
+
+Status: implemented and accepted on SQLite and MySQL (2026-12-11). Groups & access
+and the group editor provide confirmed deletion through the existing membership
+services. The preview is updated; broader backup/restore work in section 2 remains open.
+
+### 4.1. Interface and confirmation
+
+- [x] Add **Delete group** to each Groups & access row and the group editor for
+  administrators and operators, matching existing group-management permissions.
+  Keep the action visually distinct from **Remove selected**, which only changes
+  draft members or instance grants. Viewers cannot delete groups.
+- [x] Open a confirmation page naming the saved group, its members and granted
+  instances. Explain that users and instances remain, while the group and its
+  membership/grant links are removed. Show which users lose their final grant to
+  each instance and how many active device certificates would be revoked.
+  Include explicit **Delete group** and **Cancel** controls; visiting or cancelling
+  this page must not change data. Unsaved editor changes are not part of deletion.
+- [x] Submit confirmation through a dedicated CSRF-protected POST endpoint with
+  server-side authorization. Recalculate affected access at commit time; the
+  confirmation page is a preview, not an authoritative snapshot of permissions.
+  Redirect to Groups & access after success, preserving its reactive filter behavior.
+
+### 4.2. Transactional access removal and delivery
+
+- [x] Add a deletion service in `webapp/src/control/services.py`, invoked by the
+  authorized view through `webapp/src/control/views.py` and `ianitores/urls.py`.
+  Acquire the existing `ControlLock` inside a database transaction, reload the
+  group, delete its membership/grant links and group record, then evaluate lost
+  grants using the existing `has_grant` / `revoke_lost_grants` path.
+- [x] Revoke unrevoked device certificates only where the user no longer has
+  access through any remaining group. Preserve access and certificates supplied
+  by another group. Retain VPN users, management accounts, instances, device
+  certificate records, existing revocations, credential history and audit history.
+  Recreating a same-named group must never undo a revocation.
+- [x] Generate revised CRLs and revisioned bundles for affected instances in the
+  same transaction, using the existing delivery path. Roll back the complete
+  deletion if revocation, bundle generation or audit recording fails. Do not make
+  daemon network calls inside the transaction. Existing VPN restart/disconnection
+  behavior for updated CRLs must remain intact.
+- [x] Record one deletion audit event containing the actor and deleted group's ID
+  and name, without private credentials. Treat repeated confirmation of an already
+  deleted group as a harmless already-deleted result, without duplicate revocations,
+  bundle revisions or deletion events. Serialize concurrent membership edits and
+  deletion through the same lock.
+- [x] Show committed removal separately from daemon enforcement: revocation delivery
+  can be pending or fail while a daemon is offline. Do not report remote access as
+  revoked until the existing application observations confirm it; do not restore
+  deleted grants or revoked certificates following a delivery failure.
+
+### 4.3. Validation and preview handoff
+
+- [x] Add meaningful SQLite/MySQL tests for empty and populated group deletion,
+  final-grant revocation, overlapping groups preserving access, multiple devices,
+  unaffected instances/users, already-revoked certificates and retained history.
+  Verify atomic rollback on a simulated bundle-generation failure, repeated POSTs,
+  and permission changes between confirmation and commit.
+- [x] Test administrator/operator success, viewer and anonymous denial, CSRF
+  rejection, non-mutating confirmation GET, cancellation, stale confirmations and
+  concurrent edit/delete behavior. Verify both deletion entry points and correct
+  distinction from draft **Remove selected** actions.
+- [x] Exercise the real Apache/controller/two-daemon flow with disposable groups
+  and device profiles: delete a final grant, verify revised CRL application and
+  client rejection, and verify an alternate-group client still connects. Include
+  an offline-daemon case showing pending enforcement and safe convergence after
+  reconnection. Keep the existing seeded preview intact during these checks.
+- [x] Rebuild and refresh the preview webapp after tests pass, preserving MySQL and
+  paired daemon state. Verify the groups list, editor, confirmation and audit pages
+  over authenticated HTTPS. Record implementation, validation and known limits in
+  the maintained documentation and ALTC; mark these items complete only when verified.
+
 ## Deferred feature candidates
 
 These ideas require separate scope approval before implementation.

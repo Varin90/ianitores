@@ -9,14 +9,14 @@ from datetime import datetime
 from cryptography import x509
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.utils import timezone
 
 from . import bundles, pki
 from .crypto import decrypt, encrypt
 from .forms import validate_configuration
-from .models import AuditEvent, ControlLock, DeviceCertificate, Instance, VPNUser
+from .models import AuditEvent, ControlLock, DeviceCertificate, Instance, VPNGroup, VPNUser
 from .options import options, CIPHERS, pools, overlaps, device_limit
 
 
@@ -148,9 +148,10 @@ def has_grant(user, instance):
     return user.enabled and not instance.daemon.revoked and instance.desired_state != "deleted" and user.vpn_groups.filter(instances=instance).exists()
 
 
-def revoke_lost_grants():
+def revoke_lost_grants(devices=None):
     affected = set()
-    for device in DeviceCertificate.objects.filter(revoked_at__isnull=True).select_related("user", "instance"):
+    devices = DeviceCertificate.objects.all() if devices is None else devices
+    for device in devices.filter(revoked_at__isnull=True).select_related("user", "instance__daemon"):
         if not has_grant(device.user, device.instance):
             device.revoked_at = timezone.now()
             device.save(update_fields=["revoked_at"])
@@ -159,15 +160,61 @@ def revoke_lost_grants():
         instance = Instance.objects.get(pk=ident)
         instance.revision += 1
         save_revision(instance, renew_crl=True)
+    return affected
 
 
 @transaction.atomic
 def save_membership_form(actor, form, kind):
     lock()
+    if isinstance(form.instance, VPNGroup) and not form.instance._state.adding:
+        if not VPNGroup.objects.filter(pk=form.instance.pk).exists():
+            raise ValidationError('This group was deleted. Return to Groups & access.')
     value = form.save()
     revoke_lost_grants()
     audit(actor, kind + ".saved", value.name)
     return value
+
+
+def group_deletion_impact(group):
+    """Saved-state preview only; deletion recomputes access under the control lock."""
+    members = list(group.members.all())
+    rows = []
+    for instance in group.instances.select_related('daemon').all():
+        lost = [user for user in members if user.enabled and not instance.daemon.revoked
+                and instance.desired_state != 'deleted'
+                and not user.vpn_groups.filter(instances=instance).exclude(pk=group.pk).exists()]
+        rows.append({'instance': instance, 'users': lost})
+    # Include any unrevoked certificates already lacking effective access as well.
+    certificates = 0
+    for device in DeviceCertificate.objects.filter(user__in=members, instance__in=group.instances.all(),
+                                                    revoked_at__isnull=True).select_related('user', 'instance__daemon'):
+        other_grant = device.user.vpn_groups.filter(instances=device.instance).exclude(pk=group.pk).exists()
+        if not (device.user.enabled and not device.instance.daemon.revoked
+                and device.instance.desired_state != 'deleted' and other_grant):
+            certificates += 1
+    return {'members': members, 'impact': rows, 'certificate_count': certificates}
+
+
+@transaction.atomic
+def delete_group(actor, group_id):
+    lock()
+    from .auth import can_manage
+    actor = get_user_model().objects.filter(pk=actor.pk, is_active=True).first()
+    if actor is None or not can_manage(actor):
+        raise PermissionDenied
+    group = VPNGroup.objects.filter(pk=group_id).first()
+    if group is None:
+        return None
+    name = group.name
+    user_ids = list(group.members.values_list('pk', flat=True))
+    instance_ids = list(group.instances.values_list('pk', flat=True))
+    devices = DeviceCertificate.objects.filter(user_id__in=user_ids, instance_id__in=instance_ids)
+    before = devices.filter(revoked_at__isnull=True).count()
+    group.delete()
+    affected = revoke_lost_grants(devices)
+    revoked = before - devices.filter(revoked_at__isnull=True).count()
+    audit(actor, 'vpn-group.deleted', f'{group_id}: {name}')
+    return {'name': name, 'revoked': revoked, 'affected': affected}
 
 
 @transaction.atomic

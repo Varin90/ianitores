@@ -31,6 +31,7 @@ urlpatterns = [
     path("users/", views.users, name="users"), path("users/new/", views.user_edit, name="user-new"),
     path("users/<uuid:user_id>/", views.user_edit, name="user-edit"),
     path("groups/", views.groups, name="groups"), path("groups/new/", views.group_edit, name="group-new"),
+    path("groups/<int:group_id>/delete/", views.group_delete, name="group-delete"),
     path("groups/<int:group_id>/", views.group_edit, name="group-edit"), path("activity/", views.activity, name="activity"),
     path("administration/", views.administration, name="administration"),
     path("administration/accounts/new/", views.account_edit, name="account-new"),

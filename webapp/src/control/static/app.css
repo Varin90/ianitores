@@ -801,6 +801,10 @@ td button {
 .group-member-choice input { flex-shrink: 0; margin: 0; }
 .group-user-list [hidden] { display: none; }
 #group-groups [hidden] { display: none; }
+.danger-link { color: var(--red); margin-left: 16px; }
+.group-delete-action { border-top: 1px solid var(--line); padding-top: 24px; margin-top: 32px; }
+.group-delete-action .danger-link { margin-left: 0; }
+button.danger { color: var(--red); border-color: var(--red); margin-bottom: 20px; }
 @media(prefers-reduced-motion:no-preference) {
   a,button {
     transition:background .12s ease

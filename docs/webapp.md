@@ -238,6 +238,31 @@ OpenVPN connectivity, controller outage, restart resync, revocation, stop/retire
 and temporary daemon process storage. The API guide defines mandatory backup
 recovery constraints.
 
+## Deleting VPN groups
+
+Administrators and operators can select **Delete group** from Groups & access or
+the group editor. The confirmation page uses saved memberships and instance grants;
+unsaved editor changes are not included. It lists users losing their final access
+grant for each instance and the number of unrevoked device certificates affected.
+Cancel leaves the saved group unchanged. Confirmation requires a CSRF-protected POST.
+
+Deletion removes the group and its membership/grant links. Users, instances, public
+device certificate records, credential history and audit history remain. A remaining
+group granting the same access protects its users' certificates. Access is recalculated
+under the control lock when deletion commits; a previously opened editor cannot save
+the deleted group back into existence. Repeated deletion requests are harmless.
+
+Final-grant certificate revocations, revised CRLs/bundles and the `vpn-group.deleted`
+audit event commit together. Generation or audit failures roll the transaction back
+and show a sanitized retry page. Deleting or recreating a group never reverses existing
+revocations. The audit event records the administrator/operator and the deleted ID/name.
+
+Database revocation does not mean every daemon has applied it. The success message
+reports pending CRL delivery; use the affected instance pages to check current versus
+applied revisions, observed state and errors. Updated CRLs can restart VPN instances
+and disconnect clients. Offline daemons may keep accepting their prior configuration
+until they reconnect. A delivery failure does not restore deleted grants.
+
 References: [Django with Apache/mod_wsgi](https://docs.djangoproject.com/en/5.2/topics/install/),
 [Django deployment checks](https://docs.djangoproject.com/en/5.2/ref/checks/),
 [Apache listeners](https://httpd.apache.org/docs/2.4/bind.html).

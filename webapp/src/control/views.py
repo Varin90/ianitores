@@ -214,9 +214,13 @@ def group_edit(request, group_id=None):
         data.setlist('instances', [value for value in data.getlist('instances') if value not in removed])
     form = VPNGroupForm(data, instance=group)
     if request.method == "POST" and action == 'save' and form.is_valid():
-        services.save_membership_form(request.user, form, "vpn-group")
-        messages.success(request, "Group saved. Certificates losing their final grant have been revoked; delivery is pending.")
-        return redirect("groups")
+        try:
+            services.save_membership_form(request.user, form, "vpn-group")
+        except ValidationError as exc:
+            form.add_error(None, exc)
+        else:
+            messages.success(request, "Group saved. Certificates losing their final grant have been revoked; delivery is pending.")
+            return redirect("groups")
     selected_ids = []
     for value in form['members'].value() or []:
         try:
@@ -252,6 +256,7 @@ def group_edit(request, group_id=None):
         instance_candidates = available_instances.exclude(pk__in=instance_ids).filter(name__icontains=instance_search)[:50]
     return render(request, "control/group_form.html", {
         "form": form, "title": "Edit group" if group else "Create group",
+        "group": group,
         "members": visible_members, "member_count": members.count(),
         "all_members": members, "visible_member_ids": visible_ids,
         "member_filter": member_filter, "user_search": user_search, "candidates": candidates,
@@ -265,6 +270,36 @@ def group_edit(request, group_id=None):
         "hidden_instance_removals": selected_instance_removals - visible_instance_ids,
         "add_instance_open": action == 'search_instances' or action.startswith('add_instance:'),
     })
+
+
+@permitted()
+@require_http_methods(['GET', 'POST'])
+def group_delete(request, group_id):
+    if request.method == 'POST':
+        try:
+            result = services.delete_group(request.user, group_id)
+        except Exception as exc:
+            # Crypto/DB errors may contain private material; never render their text.
+            from django.core.exceptions import PermissionDenied
+            if isinstance(exc, PermissionDenied):
+                raise
+            return render(request, 'control/group_delete.html', {
+                'delete_failed': True, 'group_id': group_id,
+            }, status=503)
+        if result is None:
+            messages.info(request, 'This group has already been deleted.')
+        elif result['revoked']:
+            messages.success(request, f"Group deleted. {result['revoked']} device certificate(s) revoked in the database. "
+                             'CRL delivery is pending; check the affected instances for confirmed application. '
+                             'Offline daemons can continue accepting the previous configuration until delivery succeeds.')
+        else:
+            messages.success(request, 'Group deleted. Users and instances were retained; no additional certificates required revocation.')
+        return redirect('groups')
+    group = VPNGroup.objects.filter(pk=group_id).first()
+    if group is None:
+        messages.info(request, 'This group has already been deleted.')
+        return redirect('groups')
+    return render(request, 'control/group_delete.html', {'group': group, **services.group_deletion_impact(group)})
 
 
 @permitted()

@@ -1,0 +1,21 @@
+{% extends 'control/base.html' %}{% block title %}Delete group{% endblock %}{% block content %}
+<h1>Delete group{% if group %}: {{ group.name }}{% endif %}</h1>
+<section class="panel form-panel">
+{% if delete_failed %}
+<p role="alert">Group deletion could not be completed. The transaction was rolled back. Check service availability before trying again.</p>
+<a class="button" href="{% url 'group-delete' group_id %}">Review and retry</a>
+{% else %}
+<p>The saved group and its membership and instance grant links will be deleted. Its users, instances and certificate history will remain.</p>
+<p>Unsaved changes in the group editor are not included. Other groups can continue granting access.</p>
+<h2>Current members</h2><ul>{% for member in members %}<li>{{ member.name }}</li>{% empty %}<li>No members.</li>{% endfor %}</ul>
+<h2>Instance grants and final access</h2>
+{% for row in impact %}<section class="group-option-section">
+<h3><a href="{% url 'instance' row.instance.pk %}">{{ row.instance.name }}</a></h3>
+<p>Users losing their final access grant:</p><ul>{% for user in row.users %}<li>{{ user.name }}</li>{% empty %}<li>None.</li>{% endfor %}</ul>
+</section>{% empty %}<p>No instance grants.</p>{% endfor %}
+<p><strong>{{ certificate_count }} unrevoked device certificate(s)</strong> would be revoked. Access is recalculated when deletion commits; concurrent changes can change this result.</p>
+<p role="alert">Revocations are committed in the database and queued for daemon delivery. Updated CRLs can restart affected VPN instances and disconnect clients. Offline daemons may continue using their previous configuration until they reconnect. Check the linked instance pages for confirmed application.</p>
+<form method="post">{% csrf_token %}<button class="danger" type="submit">Delete group</button></form>
+{% endif %}
+<a class="button" href="{% url 'groups' %}">Cancel</a>
+</section>{% endblock %}

@@ -36,6 +36,7 @@
 <td>
 {% if can_manage %}
 <a href="{% url 'group-edit' group.id %}">Edit</a>
+<a class="danger-link" href="{% url 'group-delete' group.id %}">Delete group</a>
 {% endif %}
 </td>
 </tr>

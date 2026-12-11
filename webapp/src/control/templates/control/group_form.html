@@ -69,5 +69,6 @@
 </section>
 <div class="actions"><button class="primary" type="submit" name="action" value="save">Save changes</button>
 <a class="button" href="{% url 'groups' %}">Cancel</a></div>
+{% if group %}<p class="group-delete-action"><a class="danger-link" href="{% url 'group-delete' group.pk %}">Delete group</a></p>{% endif %}
 </form></section>
 {% endblock %}
