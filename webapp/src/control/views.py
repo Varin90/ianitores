@@ -3,6 +3,7 @@ import hmac
 import io
 import zipfile
 from datetime import timedelta
+from uuid import UUID
 
 from django.conf import settings
 from django.contrib import messages
@@ -180,13 +181,90 @@ def groups(request):
 @require_http_methods(["GET", "POST"])
 def group_edit(request, group_id=None):
     group = get_object_or_404(VPNGroup, pk=group_id) if group_id else None
-    form = VPNGroupForm(request.POST or None, instance=group)
-    if request.method == "POST" and form.is_valid():
+    action = request.POST.get('action', 'save')
+    data = request.POST.copy() if request.method == 'POST' else None
+    if data is not None and action.startswith('add:'):
+        _, user_id = action.split(':', 1)
+        try:
+            user_id = UUID(user_id)
+        except ValueError:
+            return HttpResponse('Invalid user identifier.', status=400)
+        user = get_object_or_404(VPNUser, pk=user_id)
+        selected = data.getlist('members')
+        if str(user.pk) not in selected:
+            selected.append(str(user.pk))
+        data.setlist('members', selected)
+    if data is not None and action == 'remove_selected':
+        removed = set(data.getlist('remove_members'))
+        data.setlist('members', [value for value in data.getlist('members') if value not in removed])
+        data.setlist('remove_members', [])
+    available_instances = Instance.objects.exclude(desired_state='deleted')
+    if data is not None and action.startswith('add_instance:'):
+        try:
+            instance_id = UUID(action.split(':', 1)[1])
+        except ValueError:
+            return HttpResponse('Invalid instance identifier.', status=400)
+        instance = get_object_or_404(available_instances, pk=instance_id)
+        selected = data.getlist('instances')
+        if str(instance.pk) not in selected:
+            selected.append(str(instance.pk))
+        data.setlist('instances', selected)
+    if data is not None and action == 'remove_instances':
+        removed = set(data.getlist('remove_instances'))
+        data.setlist('instances', [value for value in data.getlist('instances') if value not in removed])
+    form = VPNGroupForm(data, instance=group)
+    if request.method == "POST" and action == 'save' and form.is_valid():
         services.save_membership_form(request.user, form, "vpn-group")
         messages.success(request, "Group saved. Certificates losing their final grant have been revoked; delivery is pending.")
         return redirect("groups")
-    return render(request, "control/form.html", {"form": form, "title": "Edit group" if group else "Create group",
-                  "subtitle": "Membership grants access to selected instances. Removing the final grant revokes existing device certificates."})
+    selected_ids = []
+    for value in form['members'].value() or []:
+        try:
+            selected_ids.append(UUID(str(value)))
+        except ValueError:
+            pass  # The bound form reports malformed submitted IDs on save.
+    members = VPNUser.objects.filter(pk__in=selected_ids)
+    member_filter = request.POST.get('member_filter', '').strip()[:100]
+    user_search = request.POST.get('user_search', '').strip()[:100]
+    visible_members = members.filter(Q(name__icontains=member_filter) | Q(email__icontains=member_filter))
+    selected_removals = set(request.POST.getlist('remove_members')) if action != 'remove_selected' else set()
+    selected_removals &= {str(value) for value in selected_ids}
+    visible_ids = {str(user.pk) for user in visible_members}
+    candidates = VPNUser.objects.none()
+    if user_search:
+        candidates = VPNUser.objects.exclude(pk__in=selected_ids).filter(
+            Q(name__icontains=user_search) | Q(email__icontains=user_search))[:50]
+    instance_ids = []
+    for value in form['instances'].value() or []:
+        try:
+            instance_ids.append(UUID(str(value)))
+        except ValueError:
+            pass  # Keep malformed values bound for normal form validation.
+    instances = available_instances.filter(pk__in=instance_ids)
+    instance_filter = request.POST.get('instance_filter', '').strip()[:100]
+    instance_search = request.POST.get('instance_search', '').strip()[:100]
+    visible_instances = instances.filter(name__icontains=instance_filter)
+    visible_instance_ids = {str(instance.pk) for instance in visible_instances}
+    selected_instance_removals = set(request.POST.getlist('remove_instances')) if action != 'remove_instances' else set()
+    selected_instance_removals &= {str(value) for value in instance_ids}
+    instance_candidates = available_instances.none()
+    if instance_search:
+        instance_candidates = available_instances.exclude(pk__in=instance_ids).filter(name__icontains=instance_search)[:50]
+    return render(request, "control/group_form.html", {
+        "form": form, "title": "Edit group" if group else "Create group",
+        "members": visible_members, "member_count": members.count(),
+        "all_members": members, "visible_member_ids": visible_ids,
+        "member_filter": member_filter, "user_search": user_search, "candidates": candidates,
+        "selected_removals": selected_removals,
+        "hidden_removals": selected_removals - visible_ids,
+        "add_open": action == 'search' or action.startswith('add:'),
+        "instances": visible_instances, "all_instances": instances, "instance_count": instances.count(),
+        "visible_instance_ids": visible_instance_ids, "instance_filter": instance_filter,
+        "instance_search": instance_search, "instance_candidates": instance_candidates,
+        "selected_instance_removals": selected_instance_removals,
+        "hidden_instance_removals": selected_instance_removals - visible_instance_ids,
+        "add_instance_open": action == 'search_instances' or action.startswith('add_instance:'),
+    })
 
 
 @permitted()

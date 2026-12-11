@@ -1,4 +1,5 @@
-{% extends 'control/base.html' %}{% block title %}Groups{% endblock %}{% block content %}
+{% extends 'control/base.html' %}{% load static %}{% block title %}Groups{% endblock %}{% block content %}
+<script src="{% static 'group-members.js' %}?v=groups" defer></script>
 <div class="page-heading">
 <div>
 <h1>Groups &amp; access</h1>
@@ -9,8 +10,10 @@
 {% endif %}
 </div>
 <section class="panel">
+<label for="group-filter">Filter by group, member or instance</label>
+<div class="search"><input type="search" id="group-filter" placeholder="Filter groups" maxlength="100"></div>
 <div class="table-scroll">
-<table>
+<table id="group-groups">
 <thead>
 <tr>
 <th>Group</th>
@@ -22,7 +25,7 @@
 </thead>
 <tbody>
 {% for group in groups %}
-<tr>
+<tr data-group-search="{{ group.name }} {% for member in group.members.all %}{{ member.name }} {% endfor %}{% for instance in group.instances.all %}{{ instance.name }} {% endfor %}">
 <td>{{ group.name }}</td>
 <td>
 {% for member in group.members.all %}{{ member.name }}{% if not forloop.last %}, {% endif %}{% empty %}No members{% endfor %}
@@ -41,6 +44,7 @@
 <td colspan="4">No groups yet. Create a group, add members and grant instances.</td>
 </tr>
 {% endfor %}
+<tr id="group-filter-empty" hidden><td colspan="4" role="status">No groups match this filter.</td></tr>
 </tbody>
 </table>
 </div>

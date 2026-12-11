@@ -1,0 +1,73 @@
+{% extends 'control/base.html' %}{% load static %}{% block title %}{{ title }}{% endblock %}{% block content %}
+<script src="{% static 'group-members.js' %}?v=instances" defer></script>
+<div class="page-heading"><div><h1>{{ title }}</h1>
+<p class="muted">Membership grants access to selected instances. Removing the final grant revokes existing device certificates.</p>
+</div></div>
+<section class="panel form-panel">
+<form method="post">
+{% csrf_token %}
+{{ form.non_field_errors }}
+<p>{{ form.name.errors }}{{ form.name.label_tag }} {{ form.name }}</p>
+<details class="group-add-user"{% if add_open %} open{% endif %}>
+<summary class="button">Add User</summary>
+<div class="group-search-panel">
+<label for="user-search">Search users by name or email</label>
+<div class="search"><input type="search" id="user-search" name="user_search" value="{{ user_search }}" placeholder="Search users" maxlength="100">
+<button type="submit" name="action" value="search" formnovalidate>Search</button></div>
+{% if user_search %}
+<ul class="group-user-list" aria-label="Users available to add">
+{% for user in candidates %}<li><div><strong>{{ user.name }}</strong>{% if not user.enabled %}<span class="muted">Disabled</span>{% endif %}</div>
+<button type="submit" name="action" value="add:{{ user.pk }}" formnovalidate aria-label="Add {{ user.name }}">Add</button></li>
+{% empty %}<li>No matching users available to add.</li>{% endfor %}
+</ul>
+<p class="helptext">Up to 50 results. Refine your search to find a specific user.</p>
+{% else %}<p class="muted">Search for a user to add to this group.</p>{% endif %}
+</div></details>
+<section class="group-option-section" aria-labelledby="members-heading">
+<h2 id="members-heading">Members <span class="muted">({{ member_count }})</span></h2>
+{{ form.members.errors }}{{ form.members.as_hidden }}
+<label for="member-filter">Filter members by name or email</label>
+<div class="search"><input type="search" id="member-filter" name="member_filter" value="{{ member_filter }}" placeholder="Filter current members" maxlength="100">
+<noscript><button type="submit" name="action" value="filter" formnovalidate>Filter</button></noscript></div>
+<ul class="group-user-list" id="group-members" aria-label="Current members">
+{% for member in all_members %}<li data-member-search="{{ member.name }} {{ member.email }}"{% if member.pk|stringformat:'s' not in visible_member_ids %} hidden{% endif %}><label class="group-member-choice"><input type="checkbox" name="remove_members" value="{{ member.pk }}"{% if member.pk|stringformat:'s' in selected_removals %} checked{% endif %}> <span>{{ member.name }}</span></label></li>
+{% empty %}<li>No members yet. Use Add User to find users.</li>{% endfor %}
+</ul>
+<p class="muted" id="member-filter-empty" role="status"{% if members or not member_count %} hidden{% endif %}>No members match this filter.</p>
+<p class="muted" id="member-selection-status" role="status"{% if not selected_removals %} hidden{% endif %}>{{ selected_removals|length }} selected{% if hidden_removals %} (including members hidden by the filter){% endif %}.</p>
+{% if member_count %}<button type="submit" name="action" value="remove_selected" formnovalidate>Remove selected</button>{% endif %}
+<p class="helptext">Membership changes take effect when you save.</p>
+</section>
+<section class="group-option-section" aria-labelledby="instances-heading">
+<h2 id="instances-heading">Instances <span class="muted">({{ instance_count }})</span></h2>
+{{ form.instances.errors }}{{ form.instances.as_hidden }}
+<details class="group-add-user"{% if add_instance_open %} open{% endif %}>
+<summary class="button">Add Instance</summary>
+<div class="group-search-panel">
+<label for="instance-search">Search instances by name</label>
+<div class="search"><input type="search" id="instance-search" name="instance_search" value="{{ instance_search }}" placeholder="Search instances" maxlength="100">
+<button type="submit" name="action" value="search_instances" formnovalidate>Search</button></div>
+{% if instance_search %}
+<ul class="group-user-list" aria-label="Instances available to add">
+{% for instance in instance_candidates %}<li><strong>{{ instance.name }}</strong>
+<button type="submit" name="action" value="add_instance:{{ instance.pk }}" formnovalidate aria-label="Add {{ instance.name }}">Add</button></li>
+{% empty %}<li>No matching instances available to add.</li>{% endfor %}
+</ul><p class="helptext">Up to 50 results. Refine your search to find a specific instance.</p>
+{% else %}<p class="muted">Search for an instance to grant access to this group.</p>{% endif %}
+</div></details>
+<label for="instance-filter">Filter instances by name</label>
+<div class="search"><input type="search" id="instance-filter" name="instance_filter" value="{{ instance_filter }}" placeholder="Filter current instances" maxlength="100">
+<noscript><button type="submit" name="action" value="filter_instances" formnovalidate>Filter</button></noscript></div>
+<ul class="group-user-list" id="group-instances" aria-label="Current instances">
+{% for instance in all_instances %}<li data-instance-search="{{ instance.name }}"{% if instance.pk|stringformat:'s' not in visible_instance_ids %} hidden{% endif %}><label class="group-member-choice"><input type="checkbox" name="remove_instances" value="{{ instance.pk }}"{% if instance.pk|stringformat:'s' in selected_instance_removals %} checked{% endif %}> <span>{{ instance.name }}</span></label></li>
+{% empty %}<li>No instances yet. Use Add Instance to grant access.</li>{% endfor %}
+</ul>
+<p class="muted" id="instance-filter-empty" role="status"{% if instances or not instance_count %} hidden{% endif %}>No instances match this filter.</p>
+<p class="muted" id="instance-selection-status" role="status"{% if not selected_instance_removals %} hidden{% endif %}>{{ selected_instance_removals|length }} selected{% if hidden_instance_removals %} (including instances hidden by the filter){% endif %}.</p>
+{% if instance_count %}<button type="submit" name="action" value="remove_instances" formnovalidate>Remove selected</button>{% endif %}
+<p class="helptext">Instance access changes take effect when you save.</p>
+</section>
+<div class="actions"><button class="primary" type="submit" name="action" value="save">Save changes</button>
+<a class="button" href="{% url 'groups' %}">Cancel</a></div>
+</form></section>
+{% endblock %}
