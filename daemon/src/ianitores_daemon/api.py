@@ -50,8 +50,9 @@ def application(supervisor):
                     raise ValueError()
             except Exception:
                 return web.json_response({'error': 'Control certificate revoked or expired'}, status=403)
-        if supervisor.settings.peer_token and not hmac.compare_digest(
-                request.headers.get('Authorization', '').encode(), ('Bearer ' + supervisor.settings.peer_token).encode()):
+        authorization = request.headers.get('Authorization', '')
+        if supervisor.settings.peer_token and not (manager.token_allowed(authorization) if manager else hmac.compare_digest(
+                authorization.encode(), ('Bearer ' + supervisor.settings.peer_token).encode())):
             return web.json_response({'error': 'Peer identity rejected'}, status=403)
         if supervisor.revoked and request.path != '/v2/revoke':
             return web.json_response({'error': 'Owner registration revoked'}, status=403)
@@ -133,6 +134,20 @@ def application(supervisor):
         task.add_done_callback(lambda task: (pending.discard(task), task.exception() if not task.cancelled() else None))
         return web.json_response(await asyncio.shield(task))
     app.router.add_put('/v2/credentials', credentials)
+    async def token(request):
+        manager = getattr(supervisor, 'credentials', None)
+        if manager is None:
+            raise web.HTTPNotFound()
+        if request.method == 'PUT':
+            if request.content_type != 'application/json' or len(pending) >= 16:
+                raise web.HTTPBadRequest()
+            task = asyncio.create_task(manager.accept_token(strict_json(await request.read())))
+            pending.add(task)
+            task.add_done_callback(lambda task: (pending.discard(task), task.exception() if not task.cancelled() else None))
+            await asyncio.shield(task)
+        return web.json_response(manager.token_report())
+    app.router.add_get('/v2/token', token)
+    app.router.add_put('/v2/token', token)
     return app
 
 

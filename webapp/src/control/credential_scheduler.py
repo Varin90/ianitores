@@ -16,12 +16,22 @@ MAX_CHECKS = 32
 BACKOFF_LIMIT = 3600
 
 
+def _external_browser_source():
+    from .models import BrowserCertificateSource
+    return BrowserCertificateSource.objects.filter(pk=1, mode__in=('upload', 'path')).exists()
+
+
 def backoff(attempts):
     return min(BACKOFF_LIMIT, INTERVAL * 2 ** min(max(attempts - 1, 0), 6))
 
 
 def renewal_due(generation):
     # Read the signed object, not editable policy or a stale cached percentage.
+    if generation.credential.purpose == 'browser' and generation.source != 'internal':
+        from cryptography import x509
+        from cryptography.hazmat.primitives import serialization
+        return min(datetime.fromisoformat(signed_metadata(cert.public_bytes(serialization.Encoding.PEM).decode())['renew_at'])
+                   for cert in x509.load_pem_x509_certificates(generation.public_pem.encode()))
     metadata = signed_metadata(generation.public_pem, crl=generation.credential.purpose == 'crl')
     return datetime.fromisoformat(metadata['renew_at'])
 
@@ -110,7 +120,7 @@ def check_credential(credential_id):
             _remember(renewal, pending, now)
         elif now < renewal.due_at:
             renewal.state, renewal.error_code = 'scheduled', ''
-        elif credential.desired.source != 'internal':
+        elif credential.desired.source != 'internal' or (credential.purpose == 'browser' and _external_browser_source()):
             renewal.state, renewal.error_code = 'external-due', 'external_replacement_required'
         elif credential.desired.issuer and credential.desired.issuer.source != 'internal':
             renewal.state, renewal.error_code = 'blocked', 'external_issuer_required'
@@ -160,8 +170,10 @@ def run_due(*, limit=MAX_CHECKS):
 
 
 def worker():
+    from .browser_source import poll
     try:
         close_old_connections()
+        poll()
         run_due()
         from .credential_delivery import advance_local
         advance_local()

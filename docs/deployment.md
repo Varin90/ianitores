@@ -157,3 +157,11 @@ Back up the DB consistently and preserve its external encryption key separately.
 Follow [explicit recovery rules](api/daemon-v2.md#restart-and-backup-recovery)
 before restoring a backup; retained daemon history detects a stale DB across normal
 restarts, but losing/rolling back both histories loses that protection.
+
+## Credential maintenance
+
+Use [CA Management](ca-management.md) for certificate policy, status, verified
+renewal and HTTPS sources. Use [deployment secret operations](secret-operations.md)
+for peer tokens, MAIN_SECRET rewrap and coordinated INIT_TOKEN changes. Preserve
+the database and daemon writable layers during these procedures; root-data-key
+rotation is a separate operation.

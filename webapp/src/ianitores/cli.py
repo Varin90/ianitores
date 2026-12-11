@@ -12,42 +12,6 @@ import time
 import urllib.request
 
 
-def provision(directory, hostname):
-    from cryptography import x509
-    from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.hazmat.primitives.asymmetric import ec
-    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(directory, 0o700)
-    names = ("data-encryption.key", "webapp-server.crt", "webapp-server.key")
-    if any((directory / name).exists() for name in names):
-        raise ValueError("Refusing to overwrite existing deployment secrets")
-    now = datetime.now(timezone.utc)
-    key = ec.generate_private_key(ec.SECP256R1())
-    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, hostname)])
-    try:
-        san = x509.IPAddress(ipaddress.ip_address(hostname))
-    except ValueError:
-        san = x509.DNSName(hostname)
-    cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key())
-            .serial_number(x509.random_serial_number()).not_valid_before(now - timedelta(minutes=5)).not_valid_after(now + timedelta(days=30))
-            .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-            .add_extension(x509.SubjectAlternativeName([san]), critical=False)
-            .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
-            .sign(key, hashes.SHA256()))
-    values = (os.urandom(32), cert.public_bytes(serialization.Encoding.PEM),
-              key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
-    for name, value in zip(names, values):
-        with (directory / name).open("xb") as stream:
-            stream.write(value)
-        os.chmod(directory / name, 0o600)
-        if os.geteuid() == 0:
-            os.chown(directory / name, 10001, 10001)
-    if os.geteuid() == 0:
-        os.chown(directory, 10001, 10001)
-    print("Created a data key and 30-day local development TLS certificate; replace browser TLS for production.")
-
-
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description="Ianitores Apache/Django webapp")
@@ -57,9 +21,14 @@ def main():
     sub.add_parser("controller")
     recovery = sub.add_parser('recover-credentials')
     recovery.add_argument('--job', required=True)
-    init = sub.add_parser("init-secrets")
-    init.add_argument("--directory", type=Path, required=True)
-    init.add_argument("--hostname", default="localhost")
+    source_recovery = sub.add_parser('recover-https-source')
+    source_recovery.add_argument('--mode', choices=('upload', 'path', 'internal'), required=True)
+    source_recovery.add_argument('--certificate', default='')
+    source_recovery.add_argument('--key', default='')
+    secret_operation = sub.add_parser('rotate-deployment-secret')
+    secret_operation.add_argument('kind', choices=('main', 'init'))
+    secret_operation.add_argument('--phase', required=True, choices=('stage', 'commit', 'confirm', 'cancel'))
+    secret_operation.add_argument('--replacement-file', required=True)
     admin = sub.add_parser("bootstrap-admin")
     admin.add_argument("--username", required=True)
     admin.add_argument("--password-file", type=Path)
@@ -69,21 +38,24 @@ def main():
     management.add_argument("args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     try:
+        if args.command == 'recover-https-source':
+            subprocess.run([sys.executable, '-m', 'ianitores.https_source_recovery', '--mode', args.mode,
+                            '--certificate', args.certificate, '--key', args.key], check=True)
+            return
         if args.command == 'recover-credentials':
             subprocess.run([sys.executable, '-m', 'ianitores.credential_recovery', '--job', args.job], check=True)
             return
-        if args.command == "init-secrets":
-            provision(args.directory, args.hostname)
+        if args.command == 'rotate-deployment-secret':
+            subprocess.run([sys.executable, '-m', 'ianitores.secret_operations', args.kind,
+                            '--phase', args.phase, '--replacement-file', args.replacement_file], check=True)
             return
         if args.command == "healthcheck":
             with urllib.request.urlopen("http://127.0.0.1:8080/health/", timeout=3) as response:
                 sys.exit(0 if response.status == 200 and json.load(response).get("ready") is True else 1)
         if "IANITORES_MAIN_SECRET" in os.environ:
-            if "IANITORES_DATA_KEY_FILE" in os.environ:
-                raise ValueError("Cannot combine MAIN_SECRET and DATA_KEY_FILE inputs")
             subprocess.run([sys.executable, "-m", "ianitores.bootstrap"], check=True)
             os.environ.pop("IANITORES_MAIN_SECRET")
-        elif "IANITORES_DATA_KEY_FILE" not in os.environ:
+        else:
             # Controller inherits the initialized runtime, not the main secret.
             # A fresh serve/admin invocation must authenticate the vault itself.
             if args.command != "controller" and not (args.command == "manage" and

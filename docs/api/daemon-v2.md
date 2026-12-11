@@ -188,7 +188,7 @@ uncertain. Canonical content ignores transport boot ID; exact retries with a new
 discovered boot remain idempotent. Never reuse an old applied observation as proof
 of running processes. Delayed old-boot requests are rejected. Controller identity
 is retained across boots. The webapp derives that
-identity from its external data key and stores increasing snapshot sequences,
+identity from its stable vault root and stores increasing snapshot sequences,
 bundles, tombstones, restart intent and observations in its database. It captures
 each complete snapshot under the same DB lock as UI mutations, sends outside the
 transaction, and records only matching-session/sequence responses. Errors mark
@@ -198,6 +198,26 @@ webapp maps known codes to fixed safe messages for attached routing, pool overla
 unavailable binding, storage failure and stale database history.
 
 ## Restart and backup recovery
+
+### Owner token generations
+
+`GET /v2/token` returns only `generation` and `boot_id`. `PUT /v2/token` accepts
+`boot_id`, increasing integer `generation`, canonical 43-character URL-safe
+random `token`, and a timezone-aware ISO `deadline`. Both require the existing
+owner mTLS identity and an accepted unique peer token. The deadline must be
+future and at most 86400 seconds away. Only the next generation is accepted;
+same-generation retries require identical token/deadline. Old boots and changed
+retries conflict. Revoked registrations cannot rotate. There is no bootstrap path.
+
+The daemon atomically commits the token, previous token, fixed deadline and
+original snapshot-binding input in its private identity before acknowledgement.
+It accepts current and preceding tokens only until that deadline, then rejects
+the preceding token even on existing TLS connections and during management outages.
+The controller separately authenticates with the replacement before changing its
+saved current token. The encrypted pending token survives a lost response/restart.
+See [deployment secret operations](../secret-operations.md).
+
+### Accepted state
 
 A provisioned daemon restores its committed state, validates trust/current networks
 and starts eligible VPNs without management/DB redelivery. Stopped/deleted intent

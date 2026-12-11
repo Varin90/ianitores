@@ -174,9 +174,10 @@ supply its ID, webapp URL/public trust and shared init token to its deployment.
 Standard Compose now passes MAIN_SECRET and INIT_TOKEN from the host ENV/.env.
 External browser/daemon certificate-key path ENV options and mounts are removed.
 
-This application has no legacy installations to migrate. No credential-file import
-command is provided. Combining MAIN_SECRET and DATA_KEY_FILE on normal startup is
-rejected. A populated database missing its vault also fails closed rather than
+Runtime root and controller TLS paths are fixed; obsolete file ENV overrides and
+the development secret-generation command are removed. Operational rewrap,
+bootstrap-token coordination and peer-token rotation are described in
+[deployment secret operations](secret-operations.md). A populated database missing its vault also fails closed rather than
 silently replacing encryption identities; local data is never automatically deleted.
 
 `webapp_tests/bootstrap_probe.py` runs inside the image to exercise actual Apache

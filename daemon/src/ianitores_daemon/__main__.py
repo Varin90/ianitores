@@ -36,6 +36,7 @@ async def serve():
     owner, boot = await provision()
     settings = Settings.environment()
     settings = replace(settings, peer_token=owner['token'], client_id=owner['client_id'],
+                       state_token=owner.get('state_token', owner['token']),
                        trust_generation=owner.get('trust_generation', 1))
     if any(not re.fullmatch(r"/[A-Za-z0-9_./-]+", str(p)) for p in (settings.work, settings.runtime)):
         raise ValueError("State and runtime paths must use absolute, simple Unix paths")

@@ -71,9 +71,9 @@ DAEMON_DELIVERY_ENABLED = os.getenv("IANITORES_DAEMON_DELIVERY", "0") == "1"
 DAEMON_URL = os.getenv("IANITORES_DAEMON_URL", "https://openvpn:9443")
 CONTROL_ALLOWED_NETWORKS = os.getenv('IANITORES_CONTROL_ALLOWED_NETWORKS', '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7')
 CONTROL_ALLOWED_PORTS = os.getenv('IANITORES_CONTROL_ALLOWED_PORTS', '9443')
-DAEMON_CA = os.getenv("IANITORES_CONTROL_CA_FILE", "/run/secrets/control_ca")
-DAEMON_CERT = os.getenv("IANITORES_CONTROL_CERT_FILE", "/run/secrets/webapp_client_cert")
-DAEMON_KEY = os.getenv("IANITORES_CONTROL_KEY_FILE", "/run/secrets/webapp_client_key")
+DAEMON_CA = "/run/ianitores/credentials/control-ca.crt"
+DAEMON_CERT = "/run/ianitores/credentials/controller.crt"
+DAEMON_KEY = "/run/ianitores/credentials/controller.key"
 LOGGING = {"version": 1, "disable_existing_loggers": False,
            "handlers": {"null": {"class": "logging.NullHandler"}},
            "loggers": {"django.request": {"handlers": ["null"], "propagate": False},

@@ -9,8 +9,9 @@ Build an administrator-only **CA Management** menu for the browser HTTPS CA,
 control CA and every instance CA, together with their issued certificates and
 CRLs. Include internally issued browser, controller, daemon, VPN server and VPN
 device certificates, plus externally supplied management-interface certificates.
-The following phases replace the previous credential checklist. Segments 1.1–1.4
-are implemented; segments 1.5 onward remain planned. Manual and automatic renewal
+The following phases replace the previous credential checklist. Segments 1.1 through 1.7
+are implemented and accepted on SQLite and MySQL. See the
+[final-image acceptance record](credential-acceptance.md). Manual and automatic renewal
 stage signed generations, distribute bounded trust and verify runtime activation
 before retiring old trust. See the [CA management guide](ca-management.md).
 Keep the existing webapp/controller architecture and SQLite/MySQL
@@ -128,27 +129,27 @@ support; no additional certificate service or worker container.
 
 ### 1.5. External management-interface certificate sources
 
-- [ ] Provide a management HTTPS certificate source selector: internally managed,
+- [x] Provide a management HTTPS certificate source selector: internally managed,
   **Upload bundle**, or **Configured path**. Support a PEM leaf/full chain with its
   matching private key, accepting a combined bundle or separate key input; document
   formats and chain ordering. Configure an explicit source path through the UI,
   optionally a separate key path, under an approved read-only container mount.
   Store the selected mode, paths and import metadata in the DB. This is an explicit
   new UI-managed source, not a return of removed TLS certificate/key ENV options.
-- [ ] Validate bounded input size, PEM contents, key match, chain/signatures,
+- [x] Validate bounded input size, PEM contents, key match, chain/signatures,
   supported algorithms, TLS server purpose, validity and required public/internal
   hostname SANs before staging. Restrict path reads to approved mounted certificate
   locations; reject arbitrary filesystem paths and symlink escapes. Never execute
   uploaded content, fetch remote URLs or log key material. External issuer private
   keys are not required or imported.
-- [ ] Save the validated certificate/chain and encrypted private key in the DB
+- [x] Save the validated certificate/chain and encrypted private key in the DB
   for both source modes, including the last known good active generation. Runtime
   Apache reads only the managed tmpfs export. In path mode periodically detect
   replacement content and provide **Reload from path**; validate and stage imports
   through the same activation workflow. Handle partial file replacement by retrying
   without overwriting the valid DB generation. In upload mode provide replacement
   upload. Compare fingerprints to avoid duplicate imports/reloads.
-- [ ] Preserve the last valid DB copy across restart, unavailable mounts and
+- [x] Preserve the last valid DB copy across restart, unavailable mounts and
   invalid replacements while reporting source/active divergence. When validity
   expires, fail closed and expose an explicit recovery procedure; never silently
   switch back to an internal issuer. Switching HTTPS source must preserve daemon
@@ -158,20 +159,20 @@ support; no additional certificate service or worker container.
 
 ### 1.6. Tokens, vault operations and deployment cleanup
 
-- [ ] Add per-daemon peer-token rotation with current/pending generations,
+- [x] Add per-daemon peer-token rotation with current/pending generations,
   authenticated owner delivery, confirmed activation and bounded old-token overlap.
   Expose status and manual rotation alongside the CA Management lifecycle views.
   Certificate-based 25% scheduling does not define a token lifetime.
-- [ ] Provide an operational MAIN_SECRET rotation workflow around the existing
+- [x] Provide an operational MAIN_SECRET rotation workflow around the existing
   tested root-key rewrap primitive, preserving the root, application identities
   and encrypted payloads. Stage/verify the externally retained replacement unlock
   input with restart/recovery instructions; the DB cannot be its sole repository.
   Treat root-data-key rotation as a separate operation with explicit scope/procedure.
-- [ ] Document and validate coordinated INIT_TOKEN deployment rotation. Fresh
+- [x] Document and validate coordinated INIT_TOKEN deployment rotation. Fresh
   peers use the new shared ENV input; provisioned peers keep unique credentials
   across restarts and must never fall back to that input. Persist operation status
   in the DB without duplicating external unlock/bootstrap secrets there.
-- [ ] Remove residual `IANITORES_DATA_KEY_FILE`, `IANITORES_CONTROL_CA_FILE`,
+- [x] Remove residual `IANITORES_DATA_KEY_FILE`, `IANITORES_CONTROL_CA_FILE`,
   `IANITORES_CONTROL_CERT_FILE`, `IANITORES_CONTROL_KEY_FILE` branches and
   `init-secrets` scaffolding; keep removed `IANITORES_TLS_CERT_FILE` and
   `IANITORES_TLS_KEY_FILE` absent. Update tests, Compose and operator instructions,
@@ -179,23 +180,23 @@ support; no additional certificate service or worker container.
 
 ### 1.7. Validation and operator handoff
 
-- [ ] Add SQLite/MySQL tests for DB persistence, encrypted storage, policy bounds,
+- [x] Add SQLite/MySQL tests for DB persistence, encrypted storage, policy bounds,
   inventory accuracy, roles/CSRF/audit, upload/path validation, restart resumption
   and schema changes preserving existing authorities/identities. Confirm APIs
   against existing Ubuntu-packaged dependencies before adding dependencies or
   requesting host upgrades.
-- [ ] Use a controlled clock to test immediately before, exactly at and after
+- [x] Use a controlled clock to test immediately before, exactly at and after
   the 25% threshold for every CA/certificate class and CRLs, including custom
   lifetimes, issuer limits, overdue startup, clock skew and failed/retried work.
   Check automatic issuance separately from delivery/activation, including device
   certificate handoff and external replacement unavailable/present cases.
-- [ ] Run real Apache/controller/multi-daemon acceptance for manual and automatic
+- [x] Run real Apache/controller/multi-daemon acceptance for manual and automatic
   renewal, CA/key/trust/token rotation, external upload and path replacement,
   graceful reload, expiry, outage, lost acknowledgements and interrupted rollout.
   Assert actual served/accepted generations and old-credential rejection after
   retirement. Cover CRL/revocation retention, offline VPN recovery, source switching,
   MAIN_SECRET rewrap/restart and ownership/bootstrap rejection in both DB modes.
-- [ ] Document menu actions, lifecycle states, defaults/custom durations, trust
+- [x] Document menu actions, lifecycle states, defaults/custom durations, trust
   distribution and device-update responsibilities, external mounted-path setup,
   rotation/recovery procedures and expiry/outage limits. Record acceptance against
   the final images; do not describe scheduled/imported material as active without

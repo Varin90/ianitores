@@ -97,7 +97,8 @@ def record(authority, purpose, owner, public_pem, private=None, issuer=None, *, 
             raise ValidationError('Credential key does not match certificate.')
     credential, _ = ManagedCredential.objects.get_or_create(authority=authority, purpose=purpose, owner_key=owner)
     generation = next((g for g in credential.generations.all()
-                       if g.metadata['fingerprint_sha256'] == metadata['fingerprint_sha256']), None)
+                       if g.metadata['fingerprint_sha256'] == metadata['fingerprint_sha256'] and
+                       (purpose != 'browser' or g.public_pem == public_pem)), None)
     if generation is None:
         previous = credential.generations.order_by('-number').first()
         generation = CredentialGeneration.objects.create(credential=credential, number=(previous.number + 1 if previous else 1),
@@ -175,7 +176,10 @@ def synchronize(root=None, credentials=None):
             authority = ensure_authority(scope, sans=sans)
             ca = record(authority, 'ca', scope, material['ca_cert'], material['ca_key'], root=root)
             pair = credentials[purpose]
-            record(authority, purpose, purpose, pair['cert'], pair['key'], ca, root=root)
+            existing = ManagedCredential.objects.filter(authority=authority, purpose=purpose).first()
+            external = existing and existing.generations.filter(source__in=('upload', 'path'),
+                metadata__fingerprint_sha256=signed_metadata(pair['cert'])['fingerprint_sha256']).exists()
+            record(authority, purpose, purpose, pair['cert'], pair['key'], None if external else ca, root=root)
         for daemon in Daemon.objects.exclude(encrypted_identity=None):
             inventory_daemon(daemon, root=root)
     for instance in Instance.objects.all():

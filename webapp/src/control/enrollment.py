@@ -52,6 +52,12 @@ def prepare(request):
     supplied = request.headers.get('Authorization', '')
     if daemon.encrypted_identity:
         identity = decrypt(daemon.encrypted_identity)
+        from .models import PeerTokenRotation
+        rotation = PeerTokenRotation.objects.filter(daemon=daemon, encrypted_pending__isnull=False).first()
+        if rotation:
+            pending_token = decrypt(rotation.encrypted_pending)['token']
+            if hmac.compare_digest(supplied.encode(), ('Bearer ' + pending_token).encode()):
+                identity['token'] = pending_token
         if hmac.compare_digest(supplied.encode(), ('Bearer ' + identity['token']).encode()):
             if daemon.enrollment_id != attempt:
                 return JsonResponse({'error': 'Identity mismatch'}, status=403)
@@ -79,7 +85,8 @@ def prepare(request):
             issuance_allowed(authority)
             from .models import CredentialJob
             from .credential_lifecycle import OPEN_STATES
-            if CredentialJob.objects.filter(credential__authority__scope__in=('browser', 'control'), credential__purpose='ca',
+            from django.db.models import Q
+            if CredentialJob.objects.filter(Q(credential__purpose='ca') | Q(action='import'), credential__authority__scope__in=('browser', 'control'),
                     state__in=OPEN_STATES).exclude(action='refresh-crl').exists():
                 raise ValidationError('Deployment CA transition in progress')
         except ValidationError:
@@ -102,9 +109,11 @@ def prepare(request):
     return response
 
 
-def probe(daemon, boot):
+def probe(daemon, boot, token=None):
     from .controller import Transport, identity
     transport = Transport(daemon, allow_pending=True)
+    if token:
+        transport.token = token
     report = transport.request('/v2/status')
     allowed_trust = {daemon.trust_generation}
     if daemon.encrypted_credential_pending:
@@ -138,14 +147,19 @@ def enroll(request):
     # No database lock is held during HTTPS verification. The live approved
     # endpoint must demonstrate this exact boot with issued mTLS and unique token.
     try:
-        address = probe(daemon, boot)
+        address = probe(daemon, boot, token)
     except Exception:
         return JsonResponse({'error': 'Approved endpoint or boot not verified'}, status=409)
     with transaction.atomic():
         ControlLock.objects.select_for_update().get(pk=1)
         daemon.refresh_from_db()
+        from .models import PeerTokenRotation
+        rotation = PeerTokenRotation.objects.filter(daemon=daemon, encrypted_pending__isnull=False).first()
+        tokens = [decrypt(daemon.encrypted_identity)['token']]
+        if rotation:
+            tokens.append(decrypt(rotation.encrypted_pending)['token'])
         if (daemon.revoked or daemon.enrollment_id != attempt or
-                not hmac.compare_digest(decrypt(daemon.encrypted_identity)['token'], token)):
+                not any(hmac.compare_digest(candidate, token) for candidate in tokens)):
             return JsonResponse({'error': 'Registration changed'}, status=409)
         if (daemon.boot_id, daemon.provisioned, daemon.verified_address) not in (prior, (boot, True, address)):
             return JsonResponse({'error': 'Concurrent boot confirmation; retry verification'}, status=409)

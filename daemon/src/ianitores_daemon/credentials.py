@@ -3,6 +3,7 @@ import asyncio
 from dataclasses import replace
 from datetime import datetime, timezone
 import hashlib
+import hmac
 from pathlib import Path
 import re
 import ssl
@@ -67,6 +68,49 @@ def issued(cert, ca):
 
 
 class Credentials:
+    def token_report(self):
+        return {'generation': self.owner.get('token_rotation', {}).get('generation', 1),
+                'boot_id': self.supervisor.boot_id}
+
+    def token_allowed(self, authorization):
+        if hmac.compare_digest(authorization.encode(), ('Bearer ' + self.owner['token']).encode()):
+            return True
+        rotation = self.owner.get('token_rotation')
+        return bool(rotation and datetime.now(timezone.utc) < datetime.fromisoformat(rotation['deadline']) and
+                    hmac.compare_digest(authorization.encode(), ('Bearer ' + rotation['previous']).encode()))
+
+    async def accept_token(self, body):
+        fields(body, ('boot_id', 'generation', 'token', 'deadline'))
+        integer(body['generation'], 2, 2**53 - 1)
+        if not isinstance(body['token'], str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}', body['token']):
+            raise ValueError('Invalid token')
+        deadline = datetime.fromisoformat(body['deadline'])
+        async with self.lock, self.supervisor.lock:
+            if self.supervisor.revoked or self.supervisor.closing or body['boot_id'] != self.supervisor.boot_id:
+                raise Conflict('Owner boot unavailable')
+            prior = self.owner.get('token_rotation', {})
+            generation = prior.get('generation', 1)
+            if body['generation'] == generation:
+                if body['token'] != self.owner['token'] or body['deadline'] != prior['deadline']:
+                    raise Conflict('Changed token retry')
+                return
+            remaining = (deadline - datetime.now(timezone.utc)).total_seconds()
+            if body['generation'] != generation + 1 or not 0 < remaining <= 86400:
+                raise Conflict('Stale token generation or deadline')
+            if prior and datetime.now(timezone.utc) < datetime.fromisoformat(prior['deadline']):
+                raise Conflict('Previous overlap remains')
+            owner = {**self.owner, 'token': body['token'],
+                     'state_token': self.owner.get('state_token', self.owner['token']),
+                     'token_rotation': {'generation': body['generation'], 'deadline': body['deadline'], 'previous': self.owner['token']}}
+            try:
+                atomic_write(self.path, canonical(owner))
+            except Exception:
+                self.supervisor.closing = True
+                raise Invalid('Token storage unavailable', 'storage_unavailable') from None
+            self.owner.clear()
+            self.owner.update(owner)
+            self.supervisor.settings = replace(self.supervisor.settings, peer_token=body['token'])
+
     def __init__(self, owner, supervisor, path):
         self.owner, self.supervisor, self.path = owner, supervisor, Path(path)
         self.reload = None

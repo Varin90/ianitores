@@ -35,6 +35,17 @@ class ManagementStateGate:
             from django.http import HttpResponse
             from .models import CertificateAuthority
             try:
+                from django.utils import timezone
+                from .models import BrowserCertificateSource
+                if request.path == '/administration/https-source/' and request.method == 'POST':
+                    if int(request.META.get('CONTENT_LENGTH') or 0) > 320 * 1024:
+                        return HttpResponse('HTTPS import exceeds the request size limit.', status=413)
+                if BrowserCertificateSource.objects.filter(pk=1).exists():
+                    from cryptography import x509
+                    from .credential_runtime import load
+                    chain = x509.load_pem_x509_certificates(load()['browser']['cert'].encode())
+                    if any(not c.not_valid_before_utc <= timezone.now() < c.not_valid_after_utc for c in chain):
+                        return HttpResponse('HTTPS certificate expired or not yet valid. Explicit offline certificate source recovery is required.', status=503)
                 if CertificateAuthority.objects.filter(scope='browser', blocked_reason='retire').exists():
                     return HttpResponse('Management CA retired. Explicit operator recovery and browser trust removal are required.', status=503)
                 from .models import CredentialRollout

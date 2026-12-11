@@ -5,6 +5,8 @@ from control import credential_views
 from control import device_renewal
 
 urlpatterns = [
+    path('administration/peer-tokens/', credential_views.peer_tokens, name='peer-tokens'),
+    path('administration/https-source/', credential_views.browser_source, name='https-source'),
     path('api/devices/<uuid:device_id>/renewal/challenge/', device_renewal.challenge, name='device-renewal-challenge'),
     path('api/devices/<uuid:device_id>/renewal/<str:intent>/', device_renewal.exchange, name='device-renewal-exchange'),
     path('administration/cas/', credential_views.authorities, name='ca-management'),

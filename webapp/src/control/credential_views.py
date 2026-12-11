@@ -15,6 +15,50 @@ from .credential_lifecycle import ACTIONS, request_action, control_job, audit
 
 
 @permitted(admin=True)
+@require_http_methods(['GET', 'POST'])
+def peer_tokens(request):
+    from .models import Daemon, SecretOperation
+    from .peer_tokens import rotate
+    if request.method == 'POST':
+        try:
+            rotate(request.user, request.POST.get('daemon'), int(request.POST.get('overlap', '3600')))
+            messages.success(request, 'Token rotation staged; activation awaits authenticated confirmation.')
+            return redirect('peer-tokens')
+        except (ValidationError, ValueError, Daemon.DoesNotExist):
+            messages.error(request, 'Rotation unavailable. Check pending delivery, overlap and daemon ownership.')
+    return render(request, 'control/peer_tokens.html', {
+        'daemons': Daemon.objects.filter(provisioned=True, revoked=False).select_related('token_rotation'),
+        'operations': SecretOperation.objects.order_by('kind')})
+
+
+@permitted(admin=True)
+@require_http_methods(['GET', 'POST'])
+def browser_source(request):
+    from .credential_forms import BrowserSourceForm
+    from .browser_source import select_source
+    from .models import BrowserCertificateSource, CertificateAuthority
+    source = BrowserCertificateSource.objects.filter(pk=1).first()
+    initial = {k: getattr(source, k) for k in ('mode', 'certificate_path', 'key_path')} if source else {'mode': 'internal'}
+    form = BrowserSourceForm(request.POST if request.method == 'POST' else None,
+                             request.FILES if request.method == 'POST' else None, initial=initial)
+    if request.method == 'POST' and form.is_valid():
+        try:
+            data = form.cleaned_data
+            select_source(request.user, data['mode'],
+                bundle=data['bundle'].read(256 * 1024 + 1) if data.get('bundle') else b'',
+                key=data['private_key'].read(256 * 1024 + 1) if data.get('private_key') else b'',
+                certificate_path=data['certificate_path'], key_path=data['key_path'])
+            messages.success(request, 'HTTPS source saved. Complete browser trust confirmation and verified rollout in CA Management.')
+            return redirect('ca-detail', authority_id=CertificateAuthority.objects.get(scope='browser').pk)
+        except ValidationError as exc:
+            form.add_error(None, ' '.join(exc.messages))
+        except Exception:
+            form.add_error(None, 'HTTPS import failed. The saved certificate remains available; check input and database availability.')
+    credential = CertificateAuthority.objects.get(scope='browser').credentials.filter(purpose='browser').select_related('active', 'desired').first()
+    return render(request, 'control/browser_source.html', {'form': form, 'source': source, 'credential': credential})
+
+
+@permitted(admin=True)
 @require_http_methods(['GET'])
 def authorities(request):
     items = []

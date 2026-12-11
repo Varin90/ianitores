@@ -105,6 +105,10 @@ def _target_pair(job, purpose, owner=None):
 
 
 def _trust(job, phase):
+    if job.action == 'import':
+        rollout = job.rollout
+        return runtime.combine([rollout.replacement_browser_trust] +
+            ([] if phase == 'retire' or job.emergency else [rollout.previous_browser_trust]))
     if job.credential.purpose != 'ca' or job.action == 'refresh-crl':
         return job.credential.authority.credentials.get(purpose='ca').desired.public_pem
     if job.action == 'retire':
@@ -123,6 +127,11 @@ def _configure(job, rollout):
     family = _family(job)
     if authority.scope in ('browser', 'control'):
         credentials = runtime.load()
+        if job.action == 'import':
+            credentials['browser_trust'] = _trust(job, phase)
+            credentials['retiring_browser'] = {fingerprint(pem.public_bytes(serialization.Encoding.PEM).decode()): job.overlap_until.isoformat()
+                for pem in x509.load_pem_x509_certificates(rollout.previous_browser_trust.encode())
+                if fingerprint(pem.public_bytes(serialization.Encoding.PEM).decode()) != fingerprint(rollout.replacement_browser_trust)}
         if job.credential.purpose == 'ca' and job.action != 'refresh-crl':
             if job.action == 'retire':
                 rollout.configured = True
@@ -135,7 +144,7 @@ def _configure(job, rollout):
         for item in family:
             purpose = item.credential.purpose
             if purpose in ('browser', 'controller') and item.target and item.action != 'revoke':
-                if phase in ('switch', 'retire') or job.credential.purpose != 'ca' or job.emergency:
+                if phase in ('switch', 'retire') or (job.credential.purpose != 'ca' and job.action != 'import') or job.emergency:
                     credentials[purpose] = runtime.pair(item.target)
         control = CertificateAuthority.objects.get(scope='control')
         lists = crls_for(control, credentials.get('control_trust', credentials['control_ca']['ca_cert']),
@@ -202,7 +211,7 @@ def _all_daemons(job, phase):
 def _clients_ready(job):
     if job.emergency:
         return True
-    if job.credential.authority.scope == 'browser' and job.credential.purpose == 'ca' and job.action != 'refresh-crl':
+    if job.credential.authority.scope == 'browser' and (job.credential.purpose == 'ca' or job.action == 'import') and job.action != 'refresh-crl':
         if not job.participants.filter(consumer='operator-browser-trust', state='installation-reported').exists():
             return False
     if job.action == 'retire':
@@ -335,6 +344,8 @@ def recover_rollout(job_id, actor=None):
     family = _family(job)
     expired = any(item.target and datetime.fromisoformat(item.target.metadata['valid_until']) <= timezone.now() for item in family)
     if expired:
+        if job.action == 'import':
+            raise ValidationError('Supply a valid external replacement through explicit HTTPS source recovery.')
         root_target = None
         if job.credential.purpose == 'ca':
             root_target = _stage(job.base, rotate=True)
@@ -363,6 +374,8 @@ def recover_rollout(job_id, actor=None):
 def prepare_startup():
     """Recover overdue local leaves using the same staged DB journal, before Apache."""
     from .credential_scheduler import check_credential
+    from .browser_source import poll
+    poll()
     from .models import ManagedCredential
     for credential in ManagedCredential.objects.filter(purpose__in=('browser', 'controller'), desired__isnull=False):
         check_credential(credential.pk)
@@ -437,6 +450,10 @@ def _pending_for(daemon_id):
     deadline = previous.get('trust_deadline') if previous else None
     for active in _root_rollouts().filter(configured=True):
         current = active.job
+        if current.action == 'import':
+            retiring_browser = _import_retiring(current, active.phase)
+            deadline = current.overlap_until.isoformat() if retiring_browser else deadline
+            continue
         if current.credential.purpose != 'ca' or current.action in ('refresh-crl', 'retire'):
             continue
         trust = _trust(current, active.phase)
@@ -452,6 +469,9 @@ def _pending_for(daemon_id):
     if selected:
         job = selected.job
         authority = job.credential.authority
+        if job.action == 'import':
+            retiring_browser = _import_retiring(job, selected.phase)
+            deadline = job.overlap_until.isoformat() if retiring_browser else deadline
         if job.action == 'retire':
             old = fingerprint(job.base.public_pem)
             if authority.scope == 'control':
@@ -501,6 +521,15 @@ def _pending_for(daemon_id):
 def _controller_identity():
     from .controller import identity
     return identity()
+
+
+def _import_retiring(job, phase):
+    if phase == 'retire' or job.emergency:
+        return []
+    replacement = fingerprint(job.rollout.replacement_browser_trust)
+    return [fingerprint(c.public_bytes(serialization.Encoding.PEM).decode())
+            for c in x509.load_pem_x509_certificates(job.rollout.previous_browser_trust.encode())
+            if fingerprint(c.public_bytes(serialization.Encoding.PEM).decode()) != replacement]
 
 
 def _old_transport_credentials(pending):

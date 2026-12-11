@@ -45,6 +45,24 @@ class Daemon(models.Model):
         return self.name
 
 
+class PeerTokenRotation(models.Model):
+    daemon = models.OneToOneField(Daemon, on_delete=models.PROTECT, related_name='token_rotation')
+    generation = models.PositiveBigIntegerField(default=1)
+    encrypted_pending = models.BinaryField(null=True, editable=False)
+    deadline = models.DateTimeField(null=True)
+    confirmed_at = models.DateTimeField(null=True)
+    error_code = models.CharField(max_length=32, blank=True)
+
+
+class SecretOperation(models.Model):
+    kind = models.CharField(max_length=16, unique=True)
+    generation = models.PositiveBigIntegerField(default=1)
+    state = models.CharField(max_length=24)
+    salt = models.BinaryField(null=True, editable=False)
+    wrapped_key = models.BinaryField(null=True, editable=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
 class Instance(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=80, unique=True)
@@ -150,4 +168,4 @@ class LoginThrottle(models.Model):
 
 from .credential_models import (CertificateAuthority, CredentialPolicy, ManagedCredential,
                                 CredentialGeneration, CredentialJob, CredentialParticipant,
-                                CredentialRenewal, DeviceRenewalChallenge, CredentialRollout)
+                                CredentialRenewal, DeviceRenewalChallenge, CredentialRollout, BrowserCertificateSource)

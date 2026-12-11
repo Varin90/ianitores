@@ -220,6 +220,8 @@ def sync(daemon_id):
                     Instance.objects.filter(daemon=daemon).update(observed_state='stopped', applied_revision=None,
                         runtime_error='Daemon registration revoked; shutdown confirmed')
         elif daemon.provisioned:
+            from .peer_tokens import sync as sync_token
+            sync_token(daemon.pk)
             from .credential_delivery import sync_daemon
             sync_daemon(daemon.pk)
             daemon.refresh_from_db()

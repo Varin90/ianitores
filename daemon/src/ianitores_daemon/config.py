@@ -121,6 +121,7 @@ class Settings:
     client_id: str
     ports: frozenset
     peer_token: str = ''
+    state_token: str = ''
     state: Path | None = None
     trust_generation: int = 1
 

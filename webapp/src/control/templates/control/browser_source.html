@@ -1,0 +1,9 @@
+{% extends 'control/base.html' %}{% block title %}HTTPS certificate source{% endblock %}{% block content %}
+<h1>HTTPS certificate source</h1>
+<p>Selected source: {{ source.get_mode_display|default:'Internally managed' }}. Last checked: {{ source.last_checked|default:'Not checked' }}.</p>
+<p>Source fingerprint: <code>{{ source.fingerprint|default:'None imported' }}</code>. Last confirmed active fingerprint: <code>{{ credential.active.metadata.fingerprint_sha256|default:'Unconfirmed' }}</code>.</p>
+{% if source.error_code %}<p role="alert">Replacement unavailable or invalid. The database retains its last valid generation; supply a valid replacement before expiry.</p>{% endif %}
+<p>Supply a leaf-first PEM chain ending in its self-signed root, with one matching unencrypted RSA (2048 bits or greater) or EC key. Use a combined bundle or a separate key file. For an internally issued leaf, its root may be omitted. External issuer private keys must never be supplied.</p>
+<p>Path mode checks for replacements every minute. A missing mount or invalid replacement preserves the saved database copy. Expired certificates require explicit operator recovery. Internal validity settings do not extend external certificates.</p>
+<form method="post" enctype="multipart/form-data">{% csrf_token %}{{ form.as_p }}<button type="submit">Save source / reload from path</button></form>
+{% endblock %}

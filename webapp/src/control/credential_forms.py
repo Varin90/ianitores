@@ -5,6 +5,26 @@ from .models import CredentialPolicy
 from .credential_lifecycle import REASONS
 
 
+class BrowserSourceForm(forms.Form):
+    mode = forms.ChoiceField(choices=[('internal', 'Internally managed'), ('upload', 'Upload bundle'), ('path', 'Configured path')])
+    bundle = forms.FileField(required=False, label='PEM certificate / full chain or combined bundle')
+    private_key = forms.FileField(required=False, label='Separate PEM private key (optional)')
+    certificate_path = forms.CharField(max_length=512, required=False,
+        help_text='Absolute file below /etc/ianitores/https-import, mounted read-only.')
+    key_path = forms.CharField(max_length=512, required=False)
+
+    def clean(self):
+        data = super().clean()
+        for name in ('bundle', 'private_key'):
+            if data.get(name) and data[name].size > 256 * 1024:
+                self.add_error(name, 'Maximum input size is 256 KiB.')
+        if data.get('mode') == 'upload' and not data.get('bundle'):
+            self.add_error('bundle', 'Supply a PEM bundle.')
+        if data.get('mode') == 'path' and not data.get('certificate_path'):
+            self.add_error('certificate_path', 'Supply a mounted certificate path.')
+        return data
+
+
 class CAPolicyForm(forms.ModelForm):
     expected_revision = forms.IntegerField(widget=forms.HiddenInput)
     approved_sans = forms.CharField(required=False, widget=forms.Textarea(attrs={'rows': 3}),

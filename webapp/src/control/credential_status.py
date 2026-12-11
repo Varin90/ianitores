@@ -5,6 +5,10 @@ from .models import Daemon
 
 
 def actions_for(credential):
+    if credential.purpose == 'browser':
+        from .models import BrowserCertificateSource
+        if BrowserCertificateSource.objects.filter(pk=1, mode__in=('upload', 'path')).exists():
+            return []
     if not credential.desired or credential.desired.revoked_at or credential.authority.blocked_at:
         return []
     purpose = credential.purpose
@@ -38,7 +42,7 @@ def job_summary(job):
             'acknowledged_at': participant.acknowledged_at, 'last_attempt': participant.last_attempt,
             'error': ERRORS.get(participant.error_code, 'Operation failed.' if participant.error_code else '')})
     return {'id': job.pk, 'parent_id': job.parent_id, 'action': job.action, 'state': job.state,
-            'can_ack_trust': job.credential.authority.scope == 'browser' and job.credential.purpose == 'ca' and job.action not in ('retire', 'refresh-crl') and job.state in OPEN_STATES,
+            'can_ack_trust': job.credential.authority.scope == 'browser' and (job.credential.purpose == 'ca' or job.action == 'import') and job.action not in ('retire', 'refresh-crl') and job.state in OPEN_STATES,
             'fingerprint': job.target.metadata['fingerprint_sha256'] if job.target else '',
             'rollout_phase': job.rollout.phase if hasattr(job, 'rollout') else 'not started',
             'origin_changes': job.rollout.management_origins if hasattr(job, 'rollout') else {},

@@ -152,4 +152,19 @@ class CredentialRollout(models.Model):
     instance_revision = models.PositiveBigIntegerField(null=True)
     phase_revision = models.PositiveIntegerField(default=1)
     management_origins = models.JSONField(default=dict, blank=True)
+    previous_browser_trust = models.TextField(blank=True)
+    replacement_browser_trust = models.TextField(blank=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class BrowserCertificateSource(models.Model):
+    """Selected input and public import status; private copies live in the vault."""
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    mode = models.CharField(max_length=16, default='internal', choices=[
+        ('internal', 'Internally managed'), ('upload', 'Upload bundle'), ('path', 'Configured path')])
+    certificate_path = models.CharField(max_length=512, blank=True)
+    key_path = models.CharField(max_length=512, blank=True)
+    fingerprint = models.CharField(max_length=64, blank=True)
+    error_code = models.CharField(max_length=48, blank=True)
+    last_checked = models.DateTimeField(null=True)
+    next_check = models.DateTimeField(default=timezone.now)

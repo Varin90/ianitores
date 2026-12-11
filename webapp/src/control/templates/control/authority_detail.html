@@ -3,6 +3,7 @@
 <p>Database intent and last confirmed runtime observations are shown separately.</p></div></div>
 <a class="button" href="{% url 'ca-management' %}">All CAs</a>
 <a class="button" href="{% url 'ca-configure' authority.id %}">Configure</a>
+{% if authority.scope == 'browser' %}<a class="button" href="{% url 'https-source' %}">HTTPS certificate source</a>{% endif %}
 <h2>Affected instances</h2><ul>{% for instance in affected_instances %}<li>{{ instance.name }} · {{ instance.daemon.name }} · Desired state {{ instance.desired_state }}</li>{% empty %}<li>None recorded.</li>{% endfor %}</ul>
 <p>Manual and automatic renewal use staged trust, verified activation and bounded retirement. Missing observations remain unconfirmed.</p>
 {% if authority.blocked_at %}<p role="alert">Issuance blocked: {{ authority.blocked_reason }} at {{ authority.blocked_at }}. Existing remote trust is not confirmed removed. Fence unreachable consumers externally where required.</p>{% endif %}

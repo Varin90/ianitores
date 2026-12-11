@@ -1,6 +1,7 @@
 {% extends 'control/base.html' %}{% block title %}CA Management{% endblock %}{% block content %}
 <div class="page-heading"><div><h1>CA Management</h1><p class="muted">Certificate inventory and future issuance policies.</p></div></div>
-<p>Manual and automatic renewal stage database generations. Runtime trust rollout is not enabled yet. Unknown deployment is not confirmed activation.</p>
+<p>Manual and automatic renewal stage database generations. Activation requires verified runtime delivery and trust acknowledgements.</p>
+<p><a class="button" href="{% url 'peer-tokens' %}">Peer token rotation</a></p>
 {% for item in authorities %}
 <section class="panel">
 <h2>{{ item.authority.scope|title }} CA{% if item.authority.instance %}: {{ item.authority.instance.name }}{% endif %}</h2>

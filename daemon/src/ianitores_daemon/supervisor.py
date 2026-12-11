@@ -55,7 +55,7 @@ class Supervisor:
         self.closing = False
         self.last_tick = time.monotonic()
         self.store = SnapshotStore(settings.state or settings.work.parent / 'accepted',
-                                   settings.client_id + ':' + settings.peer_token)
+                                   settings.client_id + ':' + (settings.state_token or settings.peer_token))
         self.revocation_path = self.store.path.parent / 'revoked.json'
         self.revoked = False
         self.generation = 1

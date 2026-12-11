@@ -1,0 +1,12 @@
+{% extends 'control/base.html' %}{% block title %}Peer tokens{% endblock %}{% block content %}
+<h1>Peer token rotation</h1>
+<h2>Deployment secret operations</h2>
+<p>MAIN_SECRET and INIT_TOKEN changes use the offline deployment procedure. Retain replacement inputs outside the database before committing.</p>
+{% for operation in operations %}<p>{{ operation.kind|upper }} · Generation {{ operation.generation }} · {{ operation.state }} · {{ operation.updated_at }}</p>{% empty %}<p>No deployment secret operations recorded.</p>{% endfor %}
+<h2>Daemon peer tokens</h2>
+<p>Tokens have no certificate lifetime or automatic renewal schedule. Rotation preserves daemon ownership and VPN state. Old tokens expire at the fixed overlap deadline, even during an outage.</p>
+{% for daemon in daemons %}<section class="panel"><h2>{{ daemon.name }}</h2>
+<p>Generation {{ daemon.token_rotation.generation|default:'1' }} · Confirmed {{ daemon.token_rotation.confirmed_at|default:'Unknown' }} · Overlap deadline {{ daemon.token_rotation.deadline|default:'None' }}</p>
+{% if daemon.token_rotation.encrypted_pending %}<p>Pending activation. {{ daemon.token_rotation.error_code }} Restore connectivity; delivery retries automatically. A missed deadline before installation requires operator recovery.</p>{% else %}
+<form method="post">{% csrf_token %}<input type="hidden" name="daemon" value="{{ daemon.pk }}"><label>Old-token overlap (seconds, 60–86400) <input name="overlap" type="number" min="60" max="86400" value="3600" required></label><button type="submit">Rotate peer token</button></form>{% endif %}
+</section>{% empty %}<p>No provisioned daemons.</p>{% endfor %}{% endblock %}

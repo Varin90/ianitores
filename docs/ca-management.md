@@ -1,6 +1,6 @@
 # CA inventory and issuance policies
 
-Credential lifecycle segments 1.1–1.4 are implemented. An administrator can open
+Credential lifecycle segments 1.1 through 1.7 are implemented. An administrator can open
 **CA Management** in the main menu (`/administration/cas/`) and choose **Configure**
 for the browser CA, control CA or an instance CA. Other management roles cannot
 read or change these pages. Policy changes require CSRF protection and are audited.
@@ -11,8 +11,8 @@ retries and acknowledgements. Confirmed runtime generations and observation time
 are separate from DB intent; missing confirmation remains unknown. External sources
 are identified separately. Automatic renewal stages replacements and the controller
 delivers trust, certificates and CRLs through verified rollout phases. External
-HTTPS upload/path configuration remains a later lifecycle segment in
-[the implementation register](TO_IMPLEMENT.md#1-credential-lifecycle-and-deployment-cleanup).
+HTTPS upload/path sources use the same staged workflow, described below. Token and
+vault operations have a separate [operational procedure](secret-operations.md).
 
 ## Database state and existing identities
 
@@ -31,7 +31,9 @@ inventory, including existing installations; schema migration needs no secret.
 
 Migrations `0011` through `0013` add persisted trust/switch/retire phases, independent
 per-daemon credential revisions and encrypted pending requests, approved management
-origin transitions and confirmed runtime observation timestamps.
+origin transitions and confirmed runtime observation timestamps. Migration `0014`
+adds selected HTTPS source settings; `0015` adds peer-token and deployment-secret
+operation journals without replacing existing authorities or owner identities.
 
 After authenticated vault unlock, bootstrap imports existing signed objects without
 issuing replacement CAs or changing installation, daemon or instance identities.
@@ -73,8 +75,8 @@ remains capped by the signing CA's signed expiry.
 Optional subject metadata supports organization, organizational unit, country,
 state and locality. Identity common names, TLS purposes and authority constraints
 remain fixed by the application. Browser approved SANs support canonical DNS names
-and IP addresses. Existing browser/enrollment names cannot be removed until staged
-replacement is implemented. Control and VPN names remain bound to registered identities.
+and IP addresses. Existing browser/enrollment names remain required until their consumers complete
+a staged management-origin transition. Control and VPN names remain bound to registered identities.
 
 Saved device validity/subject settings apply to subsequent device profile issuance;
 CRL settings apply to subsequent CRL rebuilds and deployment leaf settings to new
@@ -259,7 +261,7 @@ authorize network delivery. Expired issuer rollouts require explicit recovery.
 External certificates are monitored at the same threshold. Without a supplied
 replacement, status is `external-due`; an already staged supplied replacement is
 shown as awaiting delivery. The scheduler does not use or assume an external CA's
-private key. Upload and mounted-path import/detection remain segment 1.5, and ACME
+private key. Upload and mounted-path import/detection are available through HTTPS certificate source management; ACME
 or other external issuance automation is outside this scope.
 
 The device handoff API returns public certificate/chain updates for an existing
@@ -267,3 +269,86 @@ profile. Clients replace its `<cert>` and applicable `<ca>` blocks, keeping thei
 private key locally; a CSR key change also requires replacing `<key>` locally.
 Installation reports are separate from daemon trust activation. The app does not
 install updates on unmanaged clients. See the [device renewal protocol](api/device-renewal.md).
+
+## Management HTTPS certificate sources
+
+On the Browser CA page, choose **HTTPS certificate source**. Administrators can
+select **Internally managed**, **Upload bundle**, or **Configured path**. Saving
+an input stages an import job; it does not assert that Apache is serving it.
+Confirm browser trust using the job's fingerprint after verifying the supplied
+chain, then follow its trust, switch and retirement phases. Existing daemons
+receive public trust through their saved owner credentials before the leaf changes.
+Their current management origin and the public URL must remain covered by SANs.
+The separate control CA, daemon identities and peer tokens are preserved.
+
+Supply PEM certificates in leaf-first order, followed by intermediates and the
+self-signed root. Supply exactly one matching unencrypted PKCS8, RSA or EC private
+key, either in the same bundle or the separate key input. A leaf issued by the
+installation's internal browser CA can omit its root. External issuer private keys
+are neither needed nor accepted as extra keys. Supported public keys are RSA of at
+least 2048 bits and P-256/P-384/P-521, with SHA-256/384/512 signatures. The leaf
+must authorize TLS server use. Maximum combined PEM input is 256 KiB and at most
+eight certificates; invalid chains, weak algorithms, expired/not-yet-valid objects,
+wrong keys, missing required names and unexpected PEM/text content are rejected.
+OpenSSL also verifies CA constraints, key usage, path length and critical extensions.
+
+For configured paths, add a dedicated read-only directory mount to the webapp:
+
+```yaml
+volumes:
+  - /srv/ianitores/https:/etc/ianitores/https-import:ro
+```
+
+Set **Certificate path** to `/etc/ianitores/https-import/fullchain.pem`, and
+optionally **Key path** to `/etc/ianitores/https-import/key.pem`. Files must be
+readable by container UID 10001. The directory must itself be a read-only mount;
+arbitrary locations, symlinks, parent traversal and nonregular files are rejected.
+The application never executes input or fetches URLs. Replace files atomically
+where possible. Polling checks once a minute; **Save source / reload from path**
+also requests an immediate read. Identical chains cause no new generation/reload.
+Changed chain content is staged even when the leaf fingerprint is unchanged.
+
+Both external modes retain the validated chain and encrypted private key in the DB.
+Apache reads the managed atomic tmpfs export. Missing mounts, partial replacement,
+bad keys or invalid chains leave the saved copy intact and report replacement
+unavailable. The page shows selected source and last confirmed active fingerprint
+separately. Restart uses the saved copy, provided its signed validity remains valid.
+External lifetimes cannot be extended by internal CA policy. No unavailable or
+expired external source silently falls back to internal issuance. Selecting
+**Internally managed** explicitly stages a fresh internally issued leaf and trust
+transition; internal CA actions are blocked while an external source is selected.
+
+### Offline HTTPS source recovery
+
+An expired chain fails startup validation; a running management interface returns
+503 when its configured chain is expired/not yet valid. A replacement that expires
+during staging requires explicit recovery. Stop management before offline recovery,
+retain the database and paired daemon writable layers, and use the same deployment
+environment and externally retained `IANITORES_MAIN_SECRET` to run a one-shot
+webapp container with its existing DB and required mounts:
+
+```text
+ianitores-webapp recover-https-source --mode upload --certificate /recovery/fullchain.pem --key /recovery/key.pem
+ianitores-webapp recover-https-source --mode path --certificate /etc/ianitores/https-import/fullchain.pem --key /etc/ianitores/https-import/key.pem
+```
+
+`--mode internal` explicitly chooses internal issuance instead. The command
+authenticates the existing vault before importing; a missing vault or wrong secret
+fails without creating replacement identities. It supersedes pending source imports,
+stages replacement-only trust and exports the new leaf. It cannot supersede a CA
+security operation. Install the replacement public trust and restart management.
+This operation never extends old-root overlap or bypasses endpoint verification.
+Supply a fresh valid replacement: an earlier superseded/revoked certificate cannot
+be reactivated through recovery, even if its signed validity has not expired.
+Offline peers that have lost valid owner/control credentials can require explicit
+fencing/replacement. Token and vault-secret rotation remain separate operations.
+
+## Tokens and deployment secrets
+
+CA Management links to **Peer token rotation**, with pending/confirmed generations
+and bounded overlap. MAIN_SECRET rewrap and coordinated INIT_TOKEN changes use the
+[deployment secret operations procedure](secret-operations.md); their public
+operation state is visible on the same page. Root-data-key rotation is separate scope.
+
+Final image IDs, test coverage and reproduction commands are recorded in the
+[credential acceptance report](credential-acceptance.md).

@@ -67,6 +67,10 @@ def validate_credentials(credentials, hostname):
     for purpose, authority_name, name, server in (
             ('browser', 'browser_ca', hostname, True),
             ('controller', 'control_ca', 'ianitores-webapp', False)):
+        if purpose == 'browser' and credentials.get('browser_trust'):
+            from .browser_source import validate
+            validate(credentials['browser']['cert'].encode(), credentials['browser']['key'].encode(), names=[hostname])
+            continue
         ca = x509.load_pem_x509_certificate(credentials[authority_name]['ca_cert'].encode())
         cert = x509.load_pem_x509_certificate(credentials[purpose]['cert'].encode())
         from cryptography.hazmat.primitives import serialization

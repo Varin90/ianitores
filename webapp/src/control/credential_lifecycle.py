@@ -160,6 +160,10 @@ def automatic_action(credential, request_id):
 def _request_action(actor, credential_id, action, *, request_id, expected_generation, expected_policy, reason=''):
     ControlLock.objects.select_for_update().get(pk=1)
     credential = ManagedCredential.objects.select_related('authority__policy', 'authority__instance', 'desired').get(pk=credential_id)
+    if credential.authority.scope == 'browser':
+        from .models import BrowserCertificateSource
+        if BrowserCertificateSource.objects.filter(pk=1, mode__in=('upload', 'path')).exists():
+            raise ValidationError('External HTTPS source selected. Supply replacements through HTTPS certificate source management.')
     key = str(UUID(str(request_id)))
     reason = reason or ('ca_compromise' if action == 'compromise' else
                         'cessation_of_operation' if action in ('revoke', 'retire') else '')
@@ -298,7 +302,7 @@ def control_job(actor, job_id, action, *, fingerprint=None, daemon_id=None, orig
         rollout.save(update_fields=['management_origins'])
         audit(actor, 'management-origin.staged', job.pk)
     elif action == 'trust-installed':
-        if (job.credential.authority.scope != 'browser' or job.credential.purpose != 'ca' or
+        if (job.credential.authority.scope != 'browser' or (job.credential.purpose != 'ca' and job.action != 'import') or
                 job.action in ('retire', 'refresh-crl') or not job.target or fingerprint != job.target.metadata['fingerprint_sha256']):
             raise ValidationError('Confirm the exact replacement browser CA fingerprint.')
         participant = job.participants.get(consumer='operator-browser-trust')
