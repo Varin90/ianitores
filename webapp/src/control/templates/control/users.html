@@ -1,55 +1,28 @@
-{% extends 'control/base.html' %}{% block title %}VPN users{% endblock %}{% block content %}
-<div class="page-heading">
-<div>
-<h1>VPN users</h1>
-<p class="muted">People and their device identities. Management accounts are separate.</p>
-</div>
-{% if can_manage %}
-<a class="button primary" href="{% url 'user-new' %}">+ Create VPN user</a>
-{% endif %}
-</div>
+{% extends 'control/base.html' %}{% load static %}{% block title %}VPN users{% endblock %}{% block content %}
+<script src="{% static 'group-members.js' %}?v=vpn-users" defer></script>
+<div class="page-heading"><div><h1>VPN users</h1>
+<p class="muted">People and their device identities. Management accounts are separate.</p></div>
+{% if can_manage %}<a class="button primary" href="{% url 'user-new' %}">+ Create VPN user</a>{% endif %}</div>
 <section class="panel">
-<form class="search" method="get">
-<label for="user-search">Find a VPN user</label>
-<input id="user-search" name="q" value="{{ q }}">
-<button>Search</button>
-</form>
-<div class="table-scroll">
-<table>
-<thead>
-<tr>
-<th>Name</th>
-<th>Email</th>
-<th>Groups</th>
-<th>Status</th>
-<th>
-</th>
-</tr>
-</thead>
-<tbody>
+<label for="user-filter">Filter by name, email or group</label>
+<div class="search"><input type="search" id="user-filter" value="{{ q }}" placeholder="Filter VPN users" maxlength="100"></div>
+{% if can_manage %}<form method="post" action="{% url 'users-delete' %}">{% csrf_token %}{% endif %}
+<div class="table-scroll"><table id="group-users"><thead><tr>
+{% if can_manage %}<th scope="col">Select</th>{% endif %}
+<th scope="col">Name</th><th scope="col">Email</th><th scope="col">Groups</th><th scope="col">Status</th><th scope="col">Actions</th>
+</tr></thead><tbody>
 {% for vpn_user in users %}
-<tr>
-<td>{{ vpn_user.name }}</td>
-<td>{{ vpn_user.email|default:'—' }}</td>
-<td>
-{% for group in vpn_user.vpn_groups.all %}{{ group.name }}{% if not forloop.last %}, {% endif %}{% empty %}No groups{% endfor %}
-</td>
-<td>
-{% if vpn_user.enabled %}Enabled{% else %}Disabled{% endif %}
-</td>
-<td>
-{% if can_manage %}
-<a href="{% url 'user-edit' vpn_user.id %}">Edit</a>
-{% endif %}
-</td>
-</tr>
-{% empty %}
-<tr>
-<td colspan="5">No VPN users yet.</td>
-</tr>
-{% endfor %}
-</tbody>
-</table>
-</div>
-</section>
+<tr data-user-search="{{ vpn_user.name }} {{ vpn_user.email }} {% for group in vpn_user.vpn_groups.all %}{{ group.name }} {% endfor %}">
+{% if can_manage %}<td><input type="checkbox" name="users" value="{{ vpn_user.pk }}" aria-label="Select {{ vpn_user.name }}"></td>{% endif %}
+<td>{{ vpn_user.name }}</td><td>{{ vpn_user.email|default:'—' }}</td>
+<td>{% for group in vpn_user.vpn_groups.all %}{{ group.name }}{% if not forloop.last %}, {% endif %}{% empty %}No groups{% endfor %}</td>
+<td>{% if vpn_user.enabled %}Enabled{% else %}Disabled{% endif %}</td>
+<td>{% if can_manage %}<a href="{% url 'user-edit' vpn_user.pk %}">Edit</a>{% endif %}</td></tr>
+{% empty %}<tr><td colspan="{% if can_manage %}6{% else %}5{% endif %}">No VPN users yet.</td></tr>{% endfor %}
+<tr id="user-filter-empty" hidden><td colspan="{% if can_manage %}6{% else %}5{% endif %}" role="status">No VPN users match this filter.</td></tr>
+</tbody></table></div>
+{% if can_manage %}<p id="user-selection-status" class="muted" role="status" hidden></p>
+<button class="users-delete-button" type="submit" name="action" value="preview">Delete selected</button>
+<p class="helptext">Review the selected users on the next page before deleting. Checked users remain selected when hidden by the filter.</p>
+</form>{% endif %}</section>
 {% endblock %}

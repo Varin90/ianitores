@@ -40,3 +40,4 @@ function initializeGroupFilter(kind, plural) {
 initializeGroupFilter('member', 'members');
 initializeGroupFilter('instance', 'instances');
 initializeGroupFilter('group', 'groups');
+initializeGroupFilter('user', 'users');

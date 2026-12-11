@@ -111,14 +111,26 @@ class Bundle(models.Model):
         ordering = ["-revision"]
 
 
+class ActiveVPNUserManager(models.Manager):
+    def get_queryset(self):
+        return super().get_queryset().filter(deleted_at__isnull=True)
+
+
 class VPNUser(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=80, unique=True)
     email = models.EmailField(blank=True)
     enabled = models.BooleanField(default=True)
+    deleted_at = models.DateTimeField(null=True, editable=False)
+    objects = ActiveVPNUserManager()
+    all_objects = models.Manager()
 
     class Meta:
         ordering = ["name"]
+        base_manager_name = 'all_objects'
+        default_manager_name = 'objects'
+        constraints = [models.CheckConstraint(condition=models.Q(deleted_at__isnull=True) | models.Q(enabled=False),
+                                              name='deleted_vpn_user_disabled')]
 
     def __str__(self):
         return self.name

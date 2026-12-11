@@ -238,6 +238,37 @@ OpenVPN connectivity, controller outage, restart resync, revocation, stop/retire
 and temporary daemon process storage. The API guide defines mandatory backup
 recovery constraints.
 
+## Selecting and deleting VPN users
+
+VPN users has a reactive name, email and group filter. Administrators and operators
+can check one or several users and select **Delete selected**. Checked users stay
+selected when hidden by the filter; the selection status calls this out. Viewers
+can filter the table but do not receive selection or deletion controls.
+
+The next page lists the selected users and their groups and shows the number of
+unrevoked device certificates affected. **Cancel** changes nothing. **Delete user**
+or **Delete selected users** performs deletion only after this confirmation. The
+confirmation is signed for those exact user IDs and expires after fifteen minutes;
+up to 200 users can be selected in one operation. Expired confirmations require a
+fresh selection. Both steps require authorization and CSRF validation.
+
+Deletion removes the users from active lists and all groups, disables them and
+revokes their remaining device certificates. Deleted user records and names are
+retained for certificate and audit history; names cannot be reused. This is removal
+of VPN identities from active management, not personal-data erasure. It does not
+delete management accounts, groups, instances or other users.
+
+User deletion, certificate revocation, affected CRLs/bundles and one audit event per
+deleted user commit together. Errors roll back the entire selection. Repeating a
+confirmed request does not duplicate deletion, audit events or bundle revisions.
+Stale user/group editors and profile issuance cannot restore deleted access.
+
+The success notice distinguishes database revocation from pending daemon delivery.
+Updated CRLs can restart VPN instances and disconnect clients; offline daemons can
+continue using their previous configuration until they reconnect. Use instance
+observations and applied revisions to confirm enforcement. Deletion never removes
+prior revocations, certificates or their historical user references.
+
 ## Deleting VPN groups
 
 Administrators and operators can select **Delete group** from Groups & access or

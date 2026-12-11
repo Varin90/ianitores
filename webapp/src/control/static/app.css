@@ -801,6 +801,8 @@ td button {
 .group-member-choice input { flex-shrink: 0; margin: 0; }
 .group-user-list [hidden] { display: none; }
 #group-groups [hidden] { display: none; }
+#group-users [hidden] { display: none; }
+.users-delete-button { margin-top: 20px; }
 .danger-link { color: var(--red); margin-left: 16px; }
 .group-delete-action { border-top: 1px solid var(--line); padding-top: 24px; margin-top: 32px; }
 .group-delete-action .danger-link { margin-left: 0; }

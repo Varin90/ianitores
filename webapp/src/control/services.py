@@ -145,7 +145,7 @@ def instance_action(actor, instance_id, action):
 
 
 def has_grant(user, instance):
-    return user.enabled and not instance.daemon.revoked and instance.desired_state != "deleted" and user.vpn_groups.filter(instances=instance).exists()
+    return user.deleted_at is None and user.enabled and not instance.daemon.revoked and instance.desired_state != "deleted" and user.vpn_groups.filter(instances=instance).exists()
 
 
 def revoke_lost_grants(devices=None):
@@ -169,6 +169,13 @@ def save_membership_form(actor, form, kind):
     if isinstance(form.instance, VPNGroup) and not form.instance._state.adding:
         if not VPNGroup.objects.filter(pk=form.instance.pk).exists():
             raise ValidationError('This group was deleted. Return to Groups & access.')
+    if isinstance(form.instance, VPNGroup):
+        member_ids = [member.pk for member in form.cleaned_data['members']]
+        if VPNUser.objects.filter(pk__in=member_ids).count() != len(member_ids):
+            raise ValidationError('A selected VPN user was deleted. Reload the group before saving.')
+    if isinstance(form.instance, VPNUser) and not form.instance._state.adding:
+        if not VPNUser.objects.filter(pk=form.instance.pk).exists():
+            raise ValidationError('This VPN user was deleted. Return to VPN users.')
     value = form.save()
     revoke_lost_grants()
     audit(actor, kind + ".saved", value.name)
@@ -218,10 +225,33 @@ def delete_group(actor, group_id):
 
 
 @transaction.atomic
+def delete_vpn_users(actor, user_ids):
+    """Retain terminal user identities and certificate history; remove live access."""
+    lock()
+    from .auth import can_manage
+    actor = get_user_model().objects.filter(pk=actor.pk, is_active=True).first()
+    if actor is None or not can_manage(actor):
+        raise PermissionDenied
+    users = list(VPNUser.objects.filter(pk__in=user_ids))
+    ids = [user.pk for user in users]
+    devices = DeviceCertificate.objects.filter(user_id__in=ids)
+    before = devices.filter(revoked_at__isnull=True).count()
+    VPNUser.objects.filter(pk__in=ids).update(enabled=False, deleted_at=timezone.now())
+    VPNGroup.members.through.objects.filter(vpnuser_id__in=ids).delete()
+    affected = revoke_lost_grants(devices)
+    revoked = before - devices.filter(revoked_at__isnull=True).count()
+    for user in users:
+        audit(actor, 'vpn-user.deleted', f'{user.pk}: {user.name}')
+    return {'deleted': len(users), 'revoked': revoked, 'affected': affected}
+
+
+@transaction.atomic
 def issue_profile(actor, instance_id, user, label):
     lock()
     instance = Instance.objects.get(pk=instance_id)
-    user = VPNUser.objects.get(pk=user.pk)
+    user = VPNUser.objects.filter(pk=user.pk).first()
+    if user is None:
+        raise ValidationError('This VPN user is no longer available.')
     if not has_grant(user, instance):
         raise ValidationError("This enabled VPN user needs a group grant for this instance.")
     if min(instance.certificate_expires, instance.crl_expires) <= timezone.now():

@@ -1,0 +1,19 @@
+{% extends 'control/base.html' %}{% block title %}Delete VPN users{% endblock %}{% block content %}
+<h1>{% if selected_users|length == 1 %}Delete VPN user{% else %}Delete VPN users{% endif %}</h1>
+<section class="panel form-panel">
+{% if delete_failed %}<p role="alert">User deletion could not be completed. The transaction was rolled back. Return to VPN users and select the users again after checking service availability.</p>
+{% else %}
+<h2>Selected users ({{ selected_users|length }})</h2>
+<ul class="group-user-list">{% for user in selected_users %}<li><div><strong>{{ user.name }}</strong>
+{% if user.email %}<span class="helptext">{{ user.email }}</span>{% endif %}
+<span class="helptext">{% if user.deleted_at %}Already deleted{% else %}Groups: {% for group in user.vpn_groups.all %}{{ group.name }}{% if not forloop.last %}, {% endif %}{% empty %}None{% endfor %}{% endif %}</span>
+</div></li>{% endfor %}</ul>
+<p><strong>{{ certificate_count }} unrevoked device certificate(s)</strong> would be revoked across the selected users' instances. The current state is checked again when deletion commits.</p>
+<p>The users will be removed from active lists and all groups. Deleted user records, their names and certificate/audit history are retained. Their names cannot be reused. Management accounts, groups, instances and other users remain.</p>
+<p role="alert">Certificate revocations are queued for daemon delivery. Updated CRLs can restart VPN instances and disconnect clients. Offline daemons may still use the previous configuration; check affected instance pages for confirmed application.</p>
+{% endif %}
+{% if not delete_failed %}<form method="post" action="{% url 'users-delete' %}">{% csrf_token %}
+<input type="hidden" name="selection" value="{{ selection }}">
+<button class="danger" type="submit" name="action" value="confirm">{% if selected_users|length == 1 %}Delete user{% else %}Delete selected users{% endif %}</button></form>{% endif %}
+<a class="button" href="{% url 'users' %}">Cancel</a>
+</section>{% endblock %}

@@ -163,6 +163,12 @@ class DaemonForm(forms.Form):
 
 
 class VPNUserForm(forms.ModelForm):
+    def clean_name(self):
+        name = self.cleaned_data['name']
+        if VPNUser.all_objects.filter(name=name, deleted_at__isnull=False).exists():
+            raise ValidationError('This name belongs to a deleted VPN user and is retained for certificate history. Choose another name.')
+        return name
+
     class Meta:
         model = VPNUser
         fields = ["name", "email", "enabled"]

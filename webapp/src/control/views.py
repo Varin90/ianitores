@@ -10,7 +10,8 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model, login, logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import AuthenticationForm
-from django.core.exceptions import ValidationError
+from django.core import signing
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, transaction
 from django.db.models import Q
 from django.http import HttpResponse, JsonResponse
@@ -156,7 +157,51 @@ def download_bundle(request, instance_id):
 @login_required
 def users(request):
     query = request.GET.get("q", "").strip()[:100]
-    return render(request, "control/users.html", {"users": VPNUser.objects.filter(name__icontains=query), "q": query})
+    return render(request, "control/users.html", {"users": VPNUser.objects.prefetch_related('vpn_groups'), "q": query})
+
+
+@permitted()
+@require_POST
+def users_delete(request):
+    confirming = request.POST.get('action') == 'confirm'
+    try:
+        if confirming:
+            ids = signing.loads(request.POST.get('selection', ''), salt='vpn-user-deletion', max_age=900)
+        else:
+            ids = request.POST.getlist('users')
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 200:
+            raise ValueError()
+        ids = sorted({str(UUID(value)) for value in ids})
+    except (ValueError, TypeError, AttributeError, signing.BadSignature):
+        messages.error(request, 'Select between 1 and 200 VPN users. If the confirmation expired, select the users again.')
+        return redirect('users')
+    selection = signing.dumps(ids, salt='vpn-user-deletion')
+    if confirming:
+        try:
+            result = services.delete_vpn_users(request.user, ids)
+        except PermissionDenied:
+            raise
+        except Exception:
+            return render(request, 'control/users_delete.html', {
+                'delete_failed': True, 'selection': selection,
+            }, status=503)
+        if not result['deleted']:
+            messages.info(request, 'The selected VPN users have already been deleted.')
+        else:
+            text = f"Deleted {result['deleted']} VPN user(s). Certificate and audit history were retained."
+            if result['revoked']:
+                text += (f" {result['revoked']} device certificate(s) revoked in the database; CRL delivery is pending. "
+                         'Check affected instances for confirmed application. Offline daemons may still use the previous configuration.')
+            messages.success(request, text)
+        return redirect('users')
+    selected = VPNUser.all_objects.filter(pk__in=ids).prefetch_related('vpn_groups')
+    if not selected.exists():
+        messages.info(request, 'The selected VPN users have already been deleted.')
+        return redirect('users')
+    device_count = DeviceCertificate.objects.filter(user_id__in=ids, user__deleted_at__isnull=True, revoked_at__isnull=True).count()
+    return render(request, 'control/users_delete.html', {
+        'selected_users': selected, 'selection': selection, 'certificate_count': device_count,
+    })
 
 
 @permitted()
@@ -165,9 +210,13 @@ def user_edit(request, user_id=None):
     user = get_object_or_404(VPNUser, pk=user_id) if user_id else None
     form = VPNUserForm(request.POST or None, instance=user)
     if request.method == "POST" and form.is_valid():
-        services.save_membership_form(request.user, form, "vpn-user")
-        messages.success(request, "VPN user saved. Lost grants revoke device certificates and queue updated CRLs.")
-        return redirect("users")
+        try:
+            services.save_membership_form(request.user, form, "vpn-user")
+        except ValidationError as exc:
+            form.add_error(None, exc)
+        else:
+            messages.success(request, "VPN user saved. Lost grants revoke device certificates and queue updated CRLs.")
+            return redirect("users")
     return render(request, "control/form.html", {"form": form, "title": "Edit VPN user" if user else "Create VPN user",
                   "subtitle": "VPN identities are separate from management accounts. Disabling a user revokes their device certificates."})
 
