@@ -3,7 +3,8 @@
 {% block content %}
 <header class="page-heading">
   <div><h1>Daemons</h1><p class="muted">Host assignments, delivery and control identities.</p></div>
-  <a class="button primary" href="#register">+ Register daemon</a>
+  <div class="actions"><a class="button" href="{% url 'fleet-updates' %}">Fleet update defaults</a>
+  <a class="button primary" href="#register">+ Register daemon</a></div>
 </header>
 {% for daemon in daemons %}
 <section class="panel lifecycle" id="daemon-{{ daemon.pk }}">
@@ -49,6 +50,16 @@
     <div class="resource-tags">{% for item in daemon.assigned %}<a href="{% url 'instance' item.pk %}#detail">{{ item.name }}</a>{% empty %}No assigned instances.{% endfor %}</div>
   </details>
   {% if not daemon.revoked %}
+  <details><summary>Software updates · {% if daemon.policy_pending %}Policy pending{% else %}Policy acknowledged{% endif %}</summary>
+    <p>Desired revision {{ daemon.desired_update.revision }} · Acknowledged revision {% if daemon.update_policy %}{{ daemon.update_policy.acknowledged|default_if_none:"Unknown" }}{% else %}Unknown{% endif %}</p>
+    <p>{{ daemon.desired_update.mode|capfirst }} · {{ daemon.desired_update.start }} {{ daemon.desired_update.timezone }} · {{ daemon.desired_update.duration_minutes }} minutes
+      {% if daemon.desired_update.group %} · Coordination group {{ daemon.desired_update.group }}{% endif %}</p>
+    {% if daemon.desired_update.pause %}<p>Requested pause: {{ daemon.desired_update.pause }}</p>{% endif %}
+    {% if daemon.policy_pending %}<p class="pending">Unconfirmed. Offline hosts continue their last acknowledged schedule, including any previous pause setting.</p>{% endif %}
+    {% if daemon.update_policy.ceiling %}<p>Local limit: {{ daemon.update_policy.ceiling }}</p>{% endif %}
+    {% if daemon.window_local %}<p>Reported window: {{ daemon.window_local }} · {{ daemon.update_policy.next_window|date:"d M Y H:i:s T" }}</p>{% endif %}
+    <a href="{% url 'daemon-updates' daemon.pk %}">Configure update policy</a>
+  </details>
   <details><summary>Enrollment settings</summary>
     <p>Configure the shared INIT_TOKEN separately in deployment ENV. It is never displayed here.</p>
 <pre>IANITORES_DAEMON_ID={{ daemon.id }}

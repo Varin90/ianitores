@@ -472,8 +472,10 @@ def daemons(request):
     names = browser.desired.metadata['sans'] if browser and browser.desired else []
     assigned = Instance.objects.exclude(desired_state='deleted').only(
         'name', 'daemon_id', 'revision', 'applied_revision', 'observed_at')
-    nodes = Daemon.objects.order_by('name').prefetch_related(
+    from .update_policy import attach
+    nodes = Daemon.objects.select_related('update_policy').order_by('name').prefetch_related(
         Prefetch('instances', queryset=assigned, to_attr='assigned'))
+    attach(nodes)
     identities = {c.owner_key: c for c in ManagedCredential.objects.filter(
         purpose='daemon', authority__scope='control').select_related('desired', 'active')}
     now = timezone.now()

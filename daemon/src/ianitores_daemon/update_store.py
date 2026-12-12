@@ -8,7 +8,7 @@ import stat
 from .api import strict_json
 from .config import instance_id, integer
 from .state import atomic_write, canonical
-from .update_policy import POLICY, digest
+from .update_policy import LEGACY, POLICY, digest, validate
 
 
 MAX_RECORD = 2 * 1024 * 1024
@@ -20,12 +20,17 @@ class Busy(Exception):
     pass
 
 
+def schedule():
+    return {'retries': 0, 'clock_floor': None, 'pending': None,
+            'last_decision': None, 'slot_retry': None}
+
+
 def initial():
     return {'policy': dict(POLICY), 'policy_hash': digest(POLICY), 'sequence': 0,
             'last_slot': None, 'next_check': None, 'next_install': None, 'pause': None,
             'active_job': None, 'installed': None, 'manifest': None, 'manifest_digest': None,
             'restart_debt': None, 'before_boot': None, 'after_boot': None,
-            'last_result': None, 'history': [], 'stale': True}
+            'last_result': None, 'history': [], 'stale': True, 'schedule': schedule()}
 
 
 def private(path, directory=False):
@@ -81,9 +86,14 @@ class UpdateStore:
                 raise ValueError('Oversized update journal')
             record = strict_json(raw)
             checksum = record.pop('checksum')
-            if (set(record) != {'version', 'binding', 'state'} or record['version'] != 1
+            if (set(record) != {'version', 'binding', 'state'} or record['version'] not in (1, 2)
                     or record['binding'] != self.binding or digest(record) != checksum):
                 raise ValueError('Invalid update journal')
+            if record['version'] == 1:
+                state = record['state']
+                if state['policy'] != LEGACY or state['policy_hash'] != digest(LEGACY) or 'schedule' in state:
+                    raise ValueError('Invalid legacy update journal')
+                state.update(policy=dict(POLICY), policy_hash=digest(POLICY), schedule=schedule())
             self.validate(record['state'])
             yield record['state']
         finally:
@@ -97,7 +107,8 @@ class UpdateStore:
 
     @staticmethod
     def validate(state):
-        if (set(state) != set(initial()) or state['policy'] != POLICY
+        validate(state['policy'])
+        if (set(state) != set(initial()) or set(state['schedule']) != set(schedule())
                 or state['policy_hash'] != digest(state['policy'])):
             raise ValueError('Invalid policy')
         seq = integer(state['sequence'], 0, 2**53 - 1)
@@ -115,7 +126,7 @@ class UpdateStore:
         if os.path.lexists(self.root / 'revoked.json'):
             raise ValueError('Revoked registration')
         self.validate(state)
-        record = {'version': 1, 'binding': self.binding, 'state': state}
+        record = {'version': 2, 'binding': self.binding, 'state': state}
         data = canonical({**record, 'checksum': digest(record)})
         if len(data) > MAX_RECORD:
             raise ValueError('Oversized update journal')

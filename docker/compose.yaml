@@ -73,6 +73,7 @@ services:
       IANITORES_WEBAPP_CA_B64: ${IANITORES_WEBAPP_CA_B64:-}
       IANITORES_LISTEN: ":9443"
       IANITORES_RUNTIME_DIR: /run/ianitores
+      IANITORES_UPDATE_CEILING: "${IANITORES_UPDATE_CEILING:-check}"
       IANITORES_CONTROL_CLIENT_ID: ianitores-webapp
       IANITORES_ALLOWED_UDP_PORTS: 1194-1203
     # VPN traffic only. The daemon API has no published host port.

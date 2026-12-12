@@ -1,5 +1,5 @@
 from django.urls import path
-from control import views
+from control import views, update_policy
 from control.enrollment import enroll
 from control import credential_views
 from control import device_renewal
@@ -16,6 +16,8 @@ urlpatterns = [
     path('administration/credential-public/<int:generation_id>/<str:kind>/', credential_views.public_download, name='ca-public-download'),
     path('administration/cas/<uuid:authority_id>/configure/', credential_views.authority_configure, name='ca-configure'),
     path('administration/daemons/', views.daemons, name='daemons'),
+    path('administration/daemons/updates/', update_policy.edit, name='fleet-updates'),
+    path('administration/daemons/<uuid:daemon_id>/updates/', update_policy.edit, name='daemon-updates'),
     path('administration/daemons/<uuid:daemon_id>/<str:action>/', views.daemon_action, name='daemon-action'),
     path("administration/daemon/register/", views.daemon_register, name='daemon-register'),
     path("api/enroll/", enroll),

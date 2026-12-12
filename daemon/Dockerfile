@@ -33,4 +33,21 @@ RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
     && printf '$nrconf{restart} = "l";\n' > /etc/needrestart/conf.d/ianitores.conf \
     && rm -rf /var/lib/apt/lists/*
 
+FROM spot-probe AS spot-isolated
+RUN mkdir -p /var/lib/ianitores-daemon && touch /etc/ianitores-isolated
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s \
+    CMD ["/usr/bin/python3", "-P", "-m", "ianitores_daemon.launcher", "healthcheck"]
+ENTRYPOINT ["/usr/bin/python3", "-P", "-m", "ianitores_daemon.launcher"]
+
+# Disposable qualification only. The launcher checks read-only trust mounts.
+FROM spot-isolated AS spot-writable
+RUN touch /usr/local/ianitores-writable /var/log/dpkg.log \
+    && cp -L /usr/bin/python3 /usr/local/bin/ianitores-bootstrap \
+    && sed -i '1c#!/usr/local/bin/ianitores-bootstrap -P' /usr/local/bin/ianitores-daemon \
+    && mv /usr/sbin/policy-rc.d /usr/local/bin/policy-rc.d \
+    && ln -s /usr/local/bin/policy-rc.d /usr/sbin/policy-rc.d
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s \
+    CMD ["/usr/local/bin/ianitores-bootstrap", "-P", "-m", "ianitores_daemon.launcher", "healthcheck"]
+ENTRYPOINT ["/usr/local/bin/ianitores-bootstrap", "-P", "-m", "ianitores_daemon.launcher"]
+
 FROM daemon-base AS production

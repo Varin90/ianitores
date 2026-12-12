@@ -30,7 +30,11 @@ async def healthcheck():
         return 1
 
 
-async def serve():
+async def serve(*, preserve_channel=False):
+    isolated = Path('/etc/ianitores-isolated').exists()
+    if isolated:
+        from .isolation import NET_ADMIN, verify
+        verify(NET_ADMIN)
     os.umask(0o077)
     from dataclasses import replace
     from .enrollment import provision, confirm
@@ -56,6 +60,10 @@ async def serve():
         credentials = Credentials(owner, supervisor, Path('/var/lib/ianitores-daemon/identity.json'))
         context = credentials.tls()
         await supervisor.restore()
+        if isolated:
+            from .launcher import monitor
+            engine = updates.UpdateEngine(supervisor.store.path.parent, owner, supervisor.generation)
+            stop_refresh = monitor(engine.worker_lost)
         inventory = asyncio.create_task(updates.startup(supervisor, owner))
         api = web.AppRunner(application(supervisor), access_log=None, shutdown_timeout=20,
                             keepalive_timeout=10, max_line_size=4096, max_field_size=4096)
@@ -93,6 +101,8 @@ async def serve():
                 await supervisor.task
                 raise RuntimeError("Supervisor stopped unexpectedly")
         finally:
+            if isolated and not preserve_channel:
+                await asyncio.to_thread(stop_refresh)
             inventory.cancel()
             await asyncio.gather(inventory, return_exceptions=True)
             confirmation.cancel()

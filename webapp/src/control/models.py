@@ -45,6 +45,31 @@ class Daemon(models.Model):
         return self.name
 
 
+class UpdatePolicy(models.Model):
+    """One fleet row and optional full overrides, keyed by daemon UUID."""
+    scope = models.CharField(max_length=36, primary_key=True)
+    daemon = models.OneToOneField(Daemon, null=True, on_delete=models.PROTECT, related_name='update_policy')
+    revision = models.PositiveBigIntegerField(default=0)
+    settings = models.JSONField(null=True)
+    acknowledged = models.PositiveBigIntegerField(null=True)
+    acknowledged_hash = models.CharField(max_length=64, blank=True)
+    ceiling = models.CharField(max_length=12, blank=True)
+    next_window = models.DateTimeField(null=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class UpdateGrant(models.Model):
+    """Expiry prevents new starts; only verification or recovery frees the slot."""
+    job = models.UUIDField(primary_key=True)
+    daemon = models.ForeignKey(Daemon, on_delete=models.PROTECT)
+    generation = models.PositiveIntegerField()
+    revision = models.PositiveBigIntegerField()
+    group = models.CharField(max_length=48)
+    active_group = models.CharField(max_length=48, null=True, unique=True)
+    expires = models.DateTimeField()
+    released = models.DateTimeField(null=True)
+
+
 class PeerTokenRotation(models.Model):
     daemon = models.OneToOneField(Daemon, on_delete=models.PROTECT, related_name='token_rotation')
     generation = models.PositiveBigIntegerField(default=1)
