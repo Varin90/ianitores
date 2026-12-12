@@ -28,7 +28,7 @@ class Gate:
         self.sequence = self.revision = -1
         self.jobs = {}
 
-    def accept(self, request):
+    def accept(self, request, action='refresh'):
         fields(request, ('v', 'action', 'owner', 'revision', 'sequence', 'job', 'expires'))
         integer(request['v'], 1, 1)
         integer(request['revision'], 0, 2**53 - 1)
@@ -37,7 +37,7 @@ class Gate:
         job = instance_id(request['job'])
         now = time.monotonic_ns()
         self.jobs = {k: v for k, v in self.jobs.items() if v > now}
-        if (self.ceiling not in ('check', 'security', 'stable') or request['action'] != 'refresh'
+        if (self.ceiling not in ('check', 'security', 'stable') or request['action'] != action
                 or not re.fullmatch('[a-f0-9]{64}', request['owner'])
                 or self.owner not in (None, request['owner']) or request['revision'] < self.revision
                 or request['sequence'] <= self.sequence or job in self.jobs or len(self.jobs) >= 64

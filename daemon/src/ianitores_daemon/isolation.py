@@ -11,6 +11,8 @@ SETPCAP = 1 << 8
 PACKAGE = sum(1 << bit for bit in (0, 1, 3, 6, 7))
 SCRATCH = '/var/cache/ianitores-apt'
 PROTECTED = ('/usr/local', '/etc/apt', '/etc/dpkg', '/usr/share/keyrings')
+if Path('/usr/local/ianitores-install').is_file():
+    PROTECTED = ('/usr/local', '/etc/apt/sources.list.d', '/etc/apt/preferences.d')
 BOOTSTRAP = '/usr/local/bin/ianitores-bootstrap'
 # C.2: bsdutils payload plus dpkg bookkeeping. No general /usr or /etc grant.
 TRANSACTION_DIRS = ('/usr/bin', '/usr/share/bash-completion/completions',
@@ -27,8 +29,10 @@ def verify_filesystem(transaction=False):
         for path in PROTECTED:
             if not os.path.ismount(path) or not os.statvfs(path).f_flag & os.ST_RDONLY:
                 raise PermissionError('Missing read-only trust mount: ' + path)
-        for path in (BOOTSTRAP, __file__, '/usr/local/bin/ianitores-daemon', '/usr/sbin/policy-rc.d',
-                     '/etc/apt/sources.list.d/ubuntu.sources', '/usr/share/keyrings/ubuntu-archive-keyring.gpg'):
+        bootstrap = () if Path('/usr/local/ianitores-install').exists() else (BOOTSTRAP,)
+        keyring = '/usr/share/keyrings/ubuntu-archive-keyring.gpg' if bootstrap else '/usr/local/ubuntu.gpg'
+        for path in (*bootstrap, __file__, '/usr/local/bin/ianitores-daemon', '/usr/sbin/policy-rc.d',
+                     '/etc/apt/sources.list.d/ubuntu.sources', keyring):
             if not os.statvfs(path).f_flag & os.ST_RDONLY:
                 raise PermissionError('Writable bootstrap or trust file')
     elif transaction or not os.statvfs('/').f_flag & os.ST_RDONLY:
@@ -103,7 +107,16 @@ def sandbox(worker, *, transaction=False):
                 allow(path, 4)
             allow(SCRATCH, write | 4 | 8)
             allow('/dev/null', 2 | 4 | (1 << 14))
-            if transaction:
+            if transaction and Path('/usr/local/ianitores-install').is_file():
+                # Read-only submounts protect application and trust material.
+                # Never grant a parent of the daemon's state or runtime paths.
+                replace = sum(1 << bit for bit in (1, 4, 5, 7, 8, 12, 13, 14))
+                for path in ('/usr', '/etc', '/var/lib/dpkg', '/var/lib/apt', '/var/lib/ucf',
+                             '/var/cache/debconf', '/var/log', '/var/backups', '/var/tmp', '/var/lib/systemd'):
+                    if Path(path).resolve(strict=True) != Path(path):
+                        raise PermissionError('Unexpected system path')
+                    allow(path, read | replace)
+            elif transaction:
                 # Only normal file replacement and dpkg bookkeeping. No device,
                 # socket, FIFO or symlink creation in the payload directories.
                 # dpkg's secure cleanup also attempts rmdir on .dpkg-tmp.

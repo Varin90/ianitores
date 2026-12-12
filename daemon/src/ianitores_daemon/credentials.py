@@ -86,6 +86,8 @@ class Credentials:
             raise ValueError('Invalid token')
         deadline = datetime.fromisoformat(body['deadline'])
         async with self.lock, self.supervisor.lock:
+            if getattr(self.supervisor, 'package_commit', False):
+                raise Conflict('Package commit in progress')
             if self.supervisor.revoked or self.supervisor.closing or body['boot_id'] != self.supervisor.boot_id:
                 raise Conflict('Owner boot unavailable')
             prior = self.owner.get('token_rotation', {})
@@ -252,6 +254,8 @@ class Credentials:
         fields(body, ('boot_id', 'credentials'))
         value = body['credentials']
         async with self.lock, self.supervisor.lock:
+            if getattr(self.supervisor, 'package_commit', False):
+                raise Conflict('Package commit in progress')
             if self.supervisor.revoked or self.supervisor.closing:
                 raise Conflict('Owner registration is not available')
             if body['boot_id'] != self.supervisor.boot_id:

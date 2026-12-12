@@ -1,4 +1,4 @@
-"""Journal-backed local scheduler. No package or restart executor is enabled."""
+"""Journal-backed scheduler with optional isolated package transactions."""
 import asyncio
 from collections import Counter
 from contextlib import contextmanager, ExitStack
@@ -10,11 +10,12 @@ import selectors
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from . import apt_worker, maintenance
+from . import apt_worker, maintenance, installation, transactions
 from .api import strict_json
 from .state import canonical
 from .update_policy import check_due, digest, fresh, now, paused, utc, validate, window
@@ -24,6 +25,8 @@ from .update_store import Busy, HISTORY, MAX_MANIFEST, UpdateStore
 WORK = Path('/var/cache/ianitores-apt')
 COMMANDS = {
     'architecture': ('/usr/bin/dpkg', '--print-architecture'),
+    'audit': ('/usr/bin/dpkg', '--audit'),
+    'dependencies': ('/usr/bin/python3', '-I', str(Path(apt_worker.__file__).resolve()), '--audit'),
     'installed': ('/usr/bin/dpkg-query', '-W',
                   '-f=${db:Status-Abbrev}\\t${Package}\\t${Architecture}\\t${Version}\\n'),
     'refresh': ('/usr/bin/apt-get', '-qq', 'update'),
@@ -43,10 +46,15 @@ def run(action, config=None):
     # this timeout/kill path for a package transaction.
     deadline = time.monotonic() + (120 if action == 'refresh' else 30)
     isolated = os.getenv('IANITORES_REFRESH_CHILD') == '1'
-    diagnostics = subprocess.STDOUT if isolated and action == 'refresh' else subprocess.DEVNULL
+    transaction = os.getenv('IANITORES_TRANSACTION_CHILD') == '1'
+    diagnostics = subprocess.STDOUT if action in ('audit', 'refresh') else subprocess.DEVNULL
+    preexec = None
+    if transaction and config:
+        from .transactions import acquisition_only
+        preexec = acquisition_only
     with subprocess.Popen(COMMANDS[action], env=env, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=diagnostics, close_fds=True,
-                          start_new_session=not isolated, umask=0o022) as process, selectors.DefaultSelector() as selector:
+                          preexec_fn=preexec, start_new_session=not isolated, umask=0o022) as process, selectors.DefaultSelector() as selector:
         output = bytearray()
         selector.register(process.stdout, selectors.EVENT_READ)
         try:
@@ -63,7 +71,7 @@ def run(action, config=None):
             if process.wait(timeout=max(0, deadline - time.monotonic())):
                 raise ScanError(action + '_failed')
             # apt-get -qq can exit zero even after falling back to root.
-            if isolated and action == 'refresh' and output:
+            if (isolated or transaction) and action == 'refresh' and output:
                 raise ScanError('refresh_failed')
         except subprocess.TimeoutExpired:
             raise ScanError('timeout') from None
@@ -127,14 +135,16 @@ def candidates(local):
             path.chmod(0o755 if path.is_dir() else 0o644)
         config = directory / 'apt.conf'
         run('refresh', config)
-        rows = strict_json(run('candidates', config))
+        solved = strict_json(run('candidates', config))
+        rows = solved['packages']
     def identities(items):
         return sorted((row['name'], row['architecture'], row['installed']) for row in items)
     if identities(local['packages']) != identities(rows):
         raise ScanError('incomplete_inventory')
     counts = Counter(row['status'] for row in rows)
     return {'checked_at': now(), 'architecture': local['architecture'], 'release': local['release'],
-            'packages': rows, 'coverage': {key: counts[key] for key in
+            'packages': rows, 'batches': solved['batches'], 'anchor_review': solved['anchor_review'],
+            'coverage': {key: counts[key] for key in
                 ('current', 'security', 'stable', 'held', 'phased', 'blocked', 'unsupported', 'unknown')},
             'download_bytes': sum(row['bytes'] for row in rows if row['status'] in ('security', 'stable'))}
 
@@ -154,6 +164,9 @@ class UpdateEngine:
         self.node = owner['daemon_id']
         self.local = maintenance.ceiling()
         self.clock = maintenance.Clock()
+        self.admission_lock = threading.Lock()
+        self.preparing = None
+        self.cancelled = False
 
     def worker_lost(self):
         # A concurrent scan will also observe EOF and mark its result stale.
@@ -201,6 +214,10 @@ class UpdateEngine:
         state['schedule'].update(pending=None, slot_retry=None, last_decision=result)
 
     def cancel(self, ident):
+        with self.admission_lock:
+            if self.preparing == ident:
+                self.cancelled = True
+                return
         with self.store.locked() as state:
             job = state['schedule']['pending']
             if state['active_job'] or not job or job['id'] != ident:
@@ -219,7 +236,10 @@ class UpdateEngine:
             return {'installed': state['installed'], 'manifest': manifest, 'stale': stale,
                     'policy': policy, 'policy_hash': state['policy_hash'], 'ceiling': self.local,
                     'policy_blocked': mode != policy['mode'], 'paused': paused(policy, at),
-                    'installation_available': False, 'next_check': state['next_check'],
+                    'installation_available': installation.available() and not state['repair_required'],
+                    'transaction': state['transaction'], 'repair_required': state['repair_required'],
+                    'plan': transactions.preview(state) if not stale and 'packages' in manifest else None,
+                    'next_check': state['next_check'],
                     'window_utc': start.isoformat(), 'window_end': end.isoformat(),
                     'window_local': start.astimezone(ZoneInfo(policy['timezone'])).isoformat(),
                     'pending': state['schedule']['pending'], 'decision': state['schedule']['last_decision'],
@@ -229,6 +249,8 @@ class UpdateEngine:
 
     def scan(self, refresh=False, boot_id=None, scheduled=False, manual_id=None):
         with self.store.locked() as state:
+            if boot_id or (state['active_job'] and state['active_job']['action'] == 'install'):
+                installation.recover(self.store, state)
             if self.local == 'off':
                 return 'disabled'
             if scheduled and state['next_check'] and utc(state['next_check']) > utc(now()):
@@ -296,12 +318,13 @@ class UpdateEngine:
             self.store.commit(state)
             return result
 
-    def tick(self, supervisor, grant=None):
-        """One short planning pass; never wait for the controller or hold its locks."""
+    def tick(self, supervisor, grant=None, *, refreshed_job=None):
+        """One off-loop maintenance pass, independent of controller connectivity."""
         if supervisor.revoked or supervisor.closing or self.local == 'off':
             return
         at = utc(now())
         manual_id = None
+        refresh_job = None
         with self.store.locked() as state:
             schedule = state['schedule']
             suspect = self.clock.suspect(at, schedule['clock_floor'])
@@ -319,7 +342,7 @@ class UpdateEngine:
                 reason = maintenance.blocked(
                     state, job, self.node, at, self.local, start, end, suspect=suspect, conflict=conflict,
                     grant=grant, generation=self.store.generation,
-                    required_bytes=(state['manifest'] or {}).get('download_bytes', 0),
+                    required_bytes=0,  # Exact batch size is checked after the fresh solve.
                     free_bytes=disk.f_bavail * disk.f_frsize, free_inodes=disk.f_favail)
                 if reason == 'expired':
                     self._resolve(state, reason)
@@ -327,10 +350,26 @@ class UpdateEngine:
                     manual_id = job['id']
                 elif schedule['slot_retry'] and at < utc(schedule['slot_retry']):
                     schedule['last_decision'] = 'retry_wait'
+                elif (job['action'] == 'install' and installation.available()
+                      and state['policy']['restart'] in ('manual', 'next-window')):
+                    schedule['last_decision'] = 'restart_ack_required'
+                elif (job['action'] == 'install' and installation.available() and 'slot' in job
+                      and reason in (None, 'inventory_stale') and refreshed_job != job['id']):
+                    refresh_job = job['id']
+                    schedule['last_decision'] = 'checking'
                 elif reason:
                     schedule['last_decision'] = reason
+                elif job['action'] == 'install' and installation.available() and not due:
+                    with self.admission_lock:
+                        self.preparing, self.cancelled = job['id'], False
+                    try:
+                        installation.execute(self, state, supervisor, grant, job, start, end)
+                    finally:
+                        with self.admission_lock:
+                            self.preparing = None
+                    return
                 else:
-                    # Milestones D/E must repeat these checks at the actual commit.
+                    # Check-only deployments and restart actions have no executor.
                     try:
                         with package_locks():
                             schedule['last_decision'] = 'executor_unavailable'
@@ -342,7 +381,16 @@ class UpdateEngine:
                 schedule['clock_floor'] = at.isoformat()
             if previous != digest([schedule, state['next_install']]):
                 self.store.commit(state)
-        if manual_id or due:
+        if refresh_job:
+            if self.scan(refresh=True) == 'checked':
+                return self.tick(supervisor, grant, refreshed_job=refresh_job)
+            with self.store.locked() as state:
+                pending = state['schedule']['pending']
+                if pending and pending['id'] == refresh_job:
+                    state['schedule']['last_decision'] = maintenance.complete(
+                        state, pending, 'transient', utc(now()), end)
+                    self.store.commit(state)
+        elif manual_id or due:
             self.scan(refresh=True, scheduled=not manual_id, manual_id=manual_id)
 
 

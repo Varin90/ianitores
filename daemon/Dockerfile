@@ -50,4 +50,13 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s \
     CMD ["/usr/local/bin/ianitores-bootstrap", "-P", "-m", "ianitores_daemon.launcher", "healthcheck"]
 ENTRYPOINT ["/usr/local/bin/ianitores-bootstrap", "-P", "-m", "ianitores_daemon.launcher"]
 
+# Explicit deployment profile. The default ceiling and policy are check-only.
+FROM spot-writable AS spot-install
+RUN touch /usr/local/ianitores-install \
+    && mkdir -p /var/lib/ucf /var/backups /var/lib/systemd \
+    && cp /usr/share/keyrings/ubuntu-archive-keyring.gpg /usr/local/ubuntu.gpg \
+    && rm /usr/local/bin/ianitores-bootstrap \
+    && ln -s /usr/bin/python3 /usr/local/bin/ianitores-bootstrap
+ENV IANITORES_UPDATE_CEILING=check
+
 FROM daemon-base AS production

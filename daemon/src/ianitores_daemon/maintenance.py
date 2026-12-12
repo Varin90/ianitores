@@ -33,7 +33,14 @@ def limit(policy, local):
 
 def request(state, job, at):
     """Accept only short-lived, explicitly confirmed commands, never shell arguments."""
-    fields(job, ('id', 'revision', 'action', 'expires', 'confirmed', 'outside_window'))
+    fields(job, ('id', 'revision', 'action', 'expires', 'confirmed', 'outside_window'),
+           ('plan_digest',) if isinstance(job, dict) and job.get('action') == 'install' else ())
+    if job['action'] == 'install':
+        from .transactions import preview
+        plan = preview(state)
+        if (state['repair_required'] or state['stale'] or not plan or job.get('plan_digest') != plan['digest']
+                or not fresh(state['manifest']['checked_at'], at.isoformat(), state['policy'])):
+            raise ValueError('Install approval requires the current plan digest')
     instance_id(job['id'])
     integer(job['revision'], 0, 2**53 - 1)
     if job['revision'] != state['policy']['revision']:
@@ -102,6 +109,8 @@ def blocked(state, job, node, at, local, start, end, *, suspect, conflict, grant
     if policy['group'] and not grant_valid(grant, node, job, policy['group'], at, generation):
         return 'grant_required'
     if job['action'] == 'install':
+        if state['repair_required']:
+            return 'repair-required'
         manifest = state['manifest']
         if state['stale'] or not manifest or not fresh(manifest['checked_at'], at.isoformat(), policy):
             return 'inventory_stale'
@@ -113,9 +122,9 @@ def blocked(state, job, node, at, local, start, end, *, suspect, conflict, grant
 def complete(state, job, result, at, end, restart=None):
     """Record an executor result. Installation and restart executors ship separately."""
     schedule, policy = state['schedule'], state['policy']
-    if result == 'transient' and 'slot' in job and job['attempts'] < 3:
+    if result in ('transient', 'plan_changed', 'package_busy') and 'slot' in job and job['attempts'] < 3:
         retry = at + timedelta(minutes=5 * 2**job['attempts'])
-        if retry < end:
+        if retry + timedelta(minutes=2) < end:
             job['attempts'] += 1
             schedule['slot_retry'] = retry.isoformat()
             return 'retry'

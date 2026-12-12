@@ -133,6 +133,9 @@ class Supervisor:
                     raise Invalid("Duplicate instance")
                 desired[ident], files[ident] = body, dict(bundle["files"])
                 old = self.desired.get(ident)
+                if (getattr(self, 'package_commit', False) and body != old
+                        and body['desired_state'] not in ('stopped', 'deleted')):
+                    raise Conflict('Package commit in progress')
                 if old and body != old and (old["desired_state"] == "deleted" or body["revision"] <= old["revision"]):
                     raise Conflict("Stale revision or retired instance")
                 if body["desired_state"] != "deleted":

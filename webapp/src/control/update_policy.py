@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta
 import hashlib
 import json
+import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django import forms
@@ -41,6 +42,8 @@ def desired(daemon):
 
 
 class PolicyForm(forms.Form):
+    windows = forms.JSONField(required=False, label='Multiple windows (optional JSON)',
+                              help_text='1–16 objects: id, weekdays (Monday 0–Sunday 6), start (HH:MM), duration_minutes. Overrides the single window. Select Always after changes.')
     expected = forms.IntegerField(widget=forms.HiddenInput, min_value=0)
     inherit = forms.BooleanField(required=False, label='Use fleet defaults',
                                  help_text='When selected, saving removes the entire host override.')
@@ -92,6 +95,34 @@ class PolicyForm(forms.Form):
 
     def clean(self):
         data = super().clean()
+        windows = data.get('windows')
+        if windows is not None:
+            occupied, ids = set(), set()
+            try:
+                if not isinstance(windows, list) or not 1 <= len(windows) <= 16 or data.get('restart') != 'always':
+                    raise ValueError
+                for item in windows:
+                    if not isinstance(item, dict) or set(item) != {'id', 'weekdays', 'start', 'duration_minutes'}:
+                        raise ValueError
+                    ident, days, duration = item['id'], item['weekdays'], item['duration_minutes']
+                    if (not re.fullmatch('[a-z0-9_-]{1,32}', ident) or ident in ids
+                            or not re.fullmatch('(?:[01][0-9]|2[0-3]):[0-5][0-9]', item['start'])
+                            or type(duration) is not int or not 5 <= duration <= 1440
+                            or duration <= data.get('jitter_minutes', 0)
+                            or not days or days != sorted(set(days))):
+                        raise ValueError
+                    ids.add(ident)
+                    h, m = map(int, item['start'].split(':'))
+                    for day in days:
+                        if type(day) is not int or day not in range(7):
+                            raise ValueError
+                        start = day * 1440 + h * 60 + m
+                        minutes = {i % 10080 for i in range(start, start + duration)}
+                        if occupied & minutes:
+                            raise ValueError
+                        occupied.update(minutes)
+            except (TypeError, ValueError):
+                self.add_error('windows', 'Use distinct non-overlapping windows and Always after changes.')
         if data.get('jitter_minutes', 0) >= data.get('duration_minutes', 1440):
             self.add_error('jitter_minutes', 'Stagger must be shorter than the window.')
         return data
@@ -109,6 +140,8 @@ def save(actor, daemon, form):
         raise ValidationError('Policy changed. Reload before saving.')
     data = form.cleaned_data
     settings = None if daemon and data.get('inherit') else {k: data[k] for k in DEFAULTS}
+    if settings and data.get('windows'):
+        settings['windows'] = data['windows']
     revision = (UpdatePolicy.objects.aggregate(n=Max('revision'))['n'] or 0) + 1
     scope = str(daemon.pk) if daemon else 'fleet'
     UpdatePolicy.objects.update_or_create(scope=scope, defaults={

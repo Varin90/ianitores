@@ -101,6 +101,7 @@ async def serve(*, preserve_channel=False):
                 await supervisor.task
                 raise RuntimeError("Supervisor stopped unexpectedly")
         finally:
+            supervisor.maintenance_stop = True
             if isolated and not preserve_channel:
                 await asyncio.to_thread(stop_refresh)
             inventory.cancel()
@@ -120,20 +121,28 @@ async def serve(*, preserve_channel=False):
 def main():
     parser = argparse.ArgumentParser(description="Ianitores OpenVPN daemon")
     parser.add_argument("command", choices=("serve", "healthcheck", "reset-unprovisioned",
-                                           "inventory", "inventory-refresh"), nargs="?", default="serve")
+                                           "inventory", "inventory-refresh", "acknowledge-repair"),
+                        nargs="?", default="serve")
+    parser.add_argument('--attempt', help='Reviewed package repair attempt UUID')
     parser.add_argument('--cursor', type=int, help='Inventory history sequence to resume after')
     args = parser.parse_args()
+    if bool(args.attempt) != (args.command == 'acknowledge-repair'):
+        parser.error('acknowledge-repair requires --attempt UUID')
     if args.cursor is not None and (args.command != 'inventory' or args.cursor < 0):
         parser.error('--cursor requires inventory and a nonnegative sequence')
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     if args.command == "healthcheck":
         sys.exit(asyncio.run(healthcheck()))
     try:
-        if args.command in ('inventory', 'inventory-refresh'):
+        if args.command in ('inventory', 'inventory-refresh', 'acknowledge-repair'):
             import json
             from .enrollment import STATE
             owner = json.loads((STATE / 'identity.json').read_bytes())
             engine = updates.UpdateEngine(STATE, owner, 1)
+            if args.command == 'acknowledge-repair':
+                from .installation import acknowledge
+                acknowledge(engine, args.attempt)
+                return
             if args.command == 'inventory-refresh':
                 result = engine.scan(refresh=True)
             else:
@@ -150,7 +159,9 @@ def main():
         sys.exit(1)
     except Exception:
         # Exceptions from crypto/file libraries can include sensitive input.
-        if args.command in ('inventory', 'inventory-refresh'):
+        if args.command == 'acknowledge-repair':
+            logging.error('Recovery review failed; check attempt, package audit and fresh inventory')
+        elif args.command in ('inventory', 'inventory-refresh'):
             logging.error('Inventory unavailable; check enrollment, journal integrity and cursor')
         else:
             logging.error("Daemon startup or supervision failed; check configuration, permissions and runtime prerequisites")

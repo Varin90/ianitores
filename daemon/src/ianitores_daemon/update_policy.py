@@ -38,7 +38,26 @@ def fresh(checked_at, at, policy=POLICY):
 
 
 def validate(policy):
-    fields(policy, POLICY)
+    fields(policy, POLICY, ('windows',))
+    if 'windows' in policy:
+        windows = policy['windows']
+        if not isinstance(windows, list) or not 1 <= len(windows) <= 16 or policy['restart'] != 'always':
+            raise ValueError('Full restart acknowledgement and 1–16 windows required')
+        occupied, ids = set(), set()
+        for item in windows:
+            fields(item, ('id', 'start', 'weekdays', 'duration_minutes'))
+            ident = item['id']
+            if not isinstance(ident, str) or not re.fullmatch('[a-z0-9_-]{1,32}', ident) or ident in ids:
+                raise ValueError('Invalid or duplicate window ID')
+            ids.add(ident)
+            validate({**{k: policy[k] for k in POLICY}, **{k: item[k] for k in item if k != 'id'}})
+            h, m = map(int, item['start'].split(':'))
+            for day in item['weekdays']:
+                start = day * 1440 + h * 60 + m
+                minutes = {i % 10080 for i in range(start, start + item['duration_minutes'])}
+                if occupied & minutes:
+                    raise ValueError('Overlapping maintenance windows')
+                occupied.update(minutes)
     integer(policy['revision'], 0, 2**53 - 1)
     integer(policy['interval_minutes'], 15, 1440)
     integer(policy['duration_minutes'], 5, 1440)
@@ -84,16 +103,26 @@ def boundary(wall, zone):
 
 def window(policy, node, at, last_slot=None):
     """Current or next unconsumed slot, with an exclusive end."""
+    windows = policy.get('windows', [None])
+    return min((_slot(policy, item, node, at, last_slot) for item in windows), key=lambda s: s[1])
+
+
+def _slot(policy, item, node, at, last_slot):
+    if item:
+        policy = {**policy, **item}
     zone = ZoneInfo(policy['timezone'])
     day = at.astimezone(zone).date()
     if last_slot and last_slot.startswith(f"{policy['revision']}:"):
         # A reboot after a backward jump must not reopen any earlier slot.
-        day = max(day, datetime.fromisoformat(last_slot.split(':')[1]).date() + timedelta(days=1))
+        day = max(day, datetime.fromisoformat(last_slot.split(':')[1]).date())
     hour, minute = map(int, policy['start'].split(':'))
     for offset in range(-1, 16):
         date = day + timedelta(days=offset)
         slot = f"{policy['revision']}:{date.isoformat()}"
-        if date.weekday() not in policy['weekdays'] or slot == last_slot:
+        if item:
+            slot += ':' + item['start'].replace(':', '') + ':' + item['id']
+        if date.weekday() not in policy['weekdays'] or (last_slot and
+                last_slot.startswith(f"{policy['revision']}:") and slot <= last_slot):
             continue
         wall = datetime.combine(date, datetime.min.time()).replace(hour=hour, minute=minute)
         start = boundary(wall, zone)
