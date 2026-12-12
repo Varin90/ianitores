@@ -1,30 +1,80 @@
-{% extends 'control/base.html' %}{% block title %}Daemons{% endblock %}{% block content %}
-<div class="page-heading"><div><h1>Daemons</h1><p class="muted">Host assignments, enrollment and ownership.</p></div></div>
+{% extends 'control/base.html' %}
+{% block title %}Daemons{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>Daemons</h1><p class="muted">Host assignments, delivery and control identities.</p></div>
+  <a class="button primary" href="#register">+ Register daemon</a>
+</header>
 {% for daemon in daemons %}
-<section class="panel">
-<h2>{{ daemon.name }}</h2>
-<p>{{ daemon.origin }} · <code>{{ daemon.id }}</code></p>
-<p>{% if daemon.revoked %}Revoked — {% if daemon.shutdown_confirmed %}shutdown confirmed{% elif daemon.externally_fenced %}externally fenced by operator{% else %}shutdown unconfirmed{% endif %}{% elif daemon.provisioned %}Provisioned{% elif daemon.encrypted_identity %}Awaiting unique-token confirmation{% else %}Awaiting enrollment{% endif %}</p>
-<p>Last contact: {{ daemon.last_contact|default_if_none:"Not observed" }} · Sequence {{ daemon.sequence }} · Revocation generation {{ daemon.generation }} · Trust generation {{ daemon.trust_generation }}</p>
-<p class="muted">{{ daemon.error }}</p>
-{% if daemon.replaces_id %}<p>Replaces <code>{{ daemon.replaces_id }}</code></p>{% endif %}
-{% if not daemon.revoked %}
-<details><summary>Enrollment settings</summary>
-<p>Configure the shared INIT_TOKEN separately in deployment ENV. It is never displayed here.</p>
+<section class="panel lifecycle" id="daemon-{{ daemon.pk }}">
+  <div class="lifecycle-heading">
+    <h2>{{ daemon.name }}</h2>
+    <span class="badge {{ daemon.contact_style }}">{{ daemon.contact }}</span>
+  </div>
+  <p class="muted"><code data-copy="{{ daemon.name }} address">{{ daemon.origin }}</code> · <code data-copy="{{ daemon.name }} ID">{{ daemon.id }}</code></p>
+  <div class="lifecycle-grid">
+    <div>Last contact
+      {% if daemon.last_contact %}
+      <strong>{% if daemon.recent_contact %}Less than a minute ago{% else %}{{ daemon.last_contact|timesince }} ago{% endif %}</strong>
+      <small>{{ daemon.last_contact|date:"d M Y H:i:s T" }}</small>
+      {% else %}<strong class="status-unknown">Never observed</strong>{% endif %}
+    </div>
+    <div>Configuration delivery
+      {% if not daemon.assigned %}<strong>No assignments</strong>
+      {% elif daemon.contact_style == 'status-ok' %}
+      <strong class="{% if daemon.applied == daemon.assigned|length %}status-ok{% else %}pending{% endif %}">{{ daemon.applied }} / {{ daemon.assigned|length }} applied</strong>
+      {% else %}<strong class="status-unknown">Unconfirmed</strong>{% endif %}
+      <small>{{ daemon.assigned|length }} assigned instance{{ daemon.assigned|length|pluralize }}</small>
+    </div>
+    <div>Enrollment
+      {% if daemon.revoked %}<strong class="status-off">Revoked</strong>
+      <small>{% if daemon.shutdown_confirmed %}Shutdown confirmed{% elif daemon.externally_fenced %}Externally fenced by operator{% else %}Shutdown unconfirmed{% endif %}</small>
+      {% elif daemon.provisioned %}<strong>Provisioned</strong>
+      {% elif daemon.encrypted_identity %}<strong class="pending">Awaiting unique-token confirmation</strong>
+      {% else %}<strong class="pending">Awaiting enrollment</strong>{% endif %}
+    </div>
+    <div>Configured identity
+      {% if daemon.identity %}
+      <strong class="{{ daemon.identity.style }}">{{ daemon.identity.label }}</strong>
+      <small>Generation {{ daemon.identity.number }} · Expires {{ daemon.identity.expires|date:"d M Y H:i:s T"|default:"Unknown" }}</small>
+      <small>Last verified generation: {{ daemon.verified_generation|default:"Unconfirmed" }}</small>
+      <a href="{% url 'ca-detail' daemon.authority_id %}#identity-{{ daemon.pk }}">Inspect certificate →</a>
+      {% else %}<strong class="status-unknown">Not recorded</strong>{% endif %}
+    </div>
+  </div>
+  {% if daemon.error %}<p class="{% if daemon.revoked %}muted{% else %}status-error{% endif %}">{{ daemon.error }}</p>{% endif %}
+  {% if daemon.replaces_id %}<p>Replaces <code>{{ daemon.replaces_id }}</code></p>{% endif %}
+  <details><summary>Assignments and synchronization</summary>
+    <p>Sequence {{ daemon.sequence }} · Revocation generation {{ daemon.generation }} · Trust generation {{ daemon.trust_generation }}</p>
+    <div class="resource-tags">{% for item in daemon.assigned %}<a href="{% url 'instance' item.pk %}#detail">{{ item.name }}</a>{% empty %}No assigned instances.{% endfor %}</div>
+  </details>
+  {% if not daemon.revoked %}
+  <details><summary>Enrollment settings</summary>
+    <p>Configure the shared INIT_TOKEN separately in deployment ENV. It is never displayed here.</p>
 <pre>IANITORES_DAEMON_ID={{ daemon.id }}
 IANITORES_WEBAPP_URL={{ management_origin }}
 IANITORES_WEBAPP_CA_B64={{ daemon_ca }}</pre>
-<p>The management origin must be reachable and covered by its certificate. Saved ownership overrides ENV after provisioning.</p>
-</details>
-<div class="actions">
-{% if not daemon.encrypted_identity %}<a class="button" href="{% url 'daemon-action' daemon.id 'correct' %}">Correct registration</a>{% endif %}
-<a class="button" href="{% url 'daemon-action' daemon.id 'revoke' %}">Revoke</a>
-</div>
-{% else %}<a class="button" href="{% url 'daemon-action' daemon.id 'replace' %}">Replace / recover</a>{% endif %}
+    <p>The management origin must be reachable and covered by its certificate. Saved ownership overrides ENV after provisioning.</p>
+    {% if not daemon.encrypted_identity %}<a class="button" href="{% url 'daemon-action' daemon.id 'correct' %}">Correct registration</a>{% endif %}
+  </details>
+  <details><summary class="danger-link">Revoke registration</summary>
+    <p>Delivery stops immediately. Shutdown requires acknowledgement from the daemon.</p>
+    <a class="button destructive" href="{% url 'daemon-action' daemon.id 'revoke' %}">Revoke</a>
+  </details>
+  {% else %}
+  <details><summary>Replacement and recovery</summary>
+    <p>Verify shutdown or external isolation before replacing this registration.</p>
+    <a class="button" href="{% url 'daemon-action' daemon.id 'replace' %}">Replace / recover</a>
+  </details>
+  {% endif %}
 </section>
 {% empty %}<p>No registered daemons.</p>{% endfor %}
-<section class="panel form-panel"><h2>Register daemon</h2>
-<form method="post" action="{% url 'daemon-register' %}">{% csrf_token %}
-<p>{{ form.name.label_tag }} {{ form.name }}</p><p>{{ form.origin.label_tag }} {{ form.origin }} <span class="helptext">{{ form.origin.help_text }}</span></p>
-<button class="primary" type="submit">Register daemon</button></form></section>
+<section id="register" class="panel form-panel">
+  <h2>Register daemon</h2>
+  <form method="post" action="{% url 'daemon-register' %}">{% csrf_token %}
+    {% include 'control/editor_field.html' with field=form.name %}
+    {% include 'control/editor_field.html' with field=form.origin %}
+    <button class="primary" type="submit">Register daemon</button>
+  </form>
+</section>
 {% endblock %}

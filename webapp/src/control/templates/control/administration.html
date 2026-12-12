@@ -1,10 +1,11 @@
-{% extends 'control/base.html' %}{% block title %}Administration{% endblock %}{% block content %}
+{% extends 'control/base.html' %}{% load static %}{% block title %}Administration{% endblock %}{% block content %}
+<script src="{% static 'group-members.js' %}?v=editors-1" defer></script>
 <div class="page-heading">
 <div>
 <h1>Administration</h1>
 <p class="muted">Management access and deployment information.</p>
 </div>
-<a class="button primary" href="{% url 'account-new' %}">+ Create account</a>
+<a data-editor-link class="button primary" href="{% url 'account-new' %}">+ Create account</a>
 </div>
 <section class="panel">
 <div class="metrics two">
@@ -20,32 +21,33 @@
 </div>
 <h2>Daemons</h2><p><a class="button" href="{% url 'daemons' %}">Manage daemons and enrollment</a></p>
 <h2>Management accounts</h2>
+{% include 'control/resource_filters.html' with kind='account' label='Filter by account or role' placeholder='Filter accounts' status=True %}
 <div class="table-scroll">
-<table>
+<table class="resources" id="group-accounts">
 <thead>
 <tr>
-<th>Account</th>
-<th>Role</th>
-<th>Status</th>
-<th>
-</th>
+<th scope="col" data-sort>Account</th>
+<th scope="col" data-sort>Role</th>
+<th scope="col" data-sort>Status</th>
+<th scope="col" class="row-actions">Actions</th>
 </tr>
 </thead>
 <tbody>
 {% for account in accounts %}
-<tr>
-<td>{{ account.username }}</td>
-<td>
+<tr data-account-search data-status="{{ account.is_active|yesno:'enabled,disabled' }}">
+<td><a data-editor-link href="{% url 'account-edit' account.pk %}">{{ account.username }}</a></td>
+<td data-label="Role">
 {% if account.is_superuser %}Administrator{% else %}{% for group in account.groups.all %}{{ group.name }}{% empty %}Viewer{% endfor %}{% endif %}
 </td>
-<td>
-{% if account.is_active %}Enabled{% else %}Disabled{% endif %}
+<td data-label="Status">
+{% include 'control/resource_status.html' with enabled=account.is_active %}
 </td>
-<td>
-<a href="{% url 'account-edit' account.id %}">Edit</a>
+<td class="row-actions">
+<a data-editor-link href="{% url 'account-edit' account.id %}" aria-label="Edit {{ account.username }}">Edit</a>
 </td>
 </tr>
-{% endfor %}
+{% empty %}<tr><td colspan="4">No accounts yet.</td></tr>{% endfor %}
+<tr id="account-filter-empty" hidden><td colspan="4" role="status">No accounts match these filters.</td></tr>
 </tbody>
 </table>
 </div>

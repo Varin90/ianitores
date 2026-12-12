@@ -1,26 +1,47 @@
-{% extends 'control/base.html' %}{% block title %}{{ title }}{% endblock %}{% block content %}
+{% extends 'control/base.html' %}{% load static %}{% block title %}{{ title }}{% endblock %}{% block content %}
+<script src="{% static 'editor.js' %}?v=1" defer></script>
 <div class="page-heading">
 <div>
 <h1>{{ title }}</h1>
-<p class="muted">{{ subtitle }}</p>
+{% if subtitle %}<p class="muted">{{ subtitle }}</p>{% endif %}
 </div>
 </div>
 <section class="panel form-panel">
-<form method="post">
+<form method="post" class="editor">
 {% csrf_token %}
-{% if form.advanced_fields %}
-{{ form.non_field_errors }}
-{% for field in form.basic_fields %}<p>{{ field.errors }}{{ field.label_tag }} {{ field }}{% if field.help_text %}<span class="helptext" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</span>{% endif %}</p>{% endfor %}
+{% include 'control/editor_errors.html' %}
+{% for field in form.hidden_fields %}{{ field }}{% endfor %}
+{% with sections=form.field_sections %}
+{% if sections %}
 <input type="hidden" name="_advanced_present" value="1">
-<details class="advanced-options"{% if form.advanced_errors %} open{% endif %}>
-<summary class="button">Advanced Options</summary>
-<div class="advanced-fields">
-{% for field in form.advanced_fields %}<p>{{ field.errors }}{{ field.label_tag }} {{ field }}{% if field.help_text %}<span class="helptext" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</span>{% endif %}</p>{% endfor %}
-</div></details>
-{% else %}{{ form.as_p }}{% endif %}
-<div class="actions">
+{% for section in sections %}
+<section class="editor-section" aria-labelledby="section-{{ forloop.counter }}">
+  <h2 id="section-{{ forloop.counter }}">{{ section.title }}</h2>
+  {% if section.common %}
+  <div class="field-grid">
+    {% for field in section.common %}{% include 'control/editor_field.html' %}{% endfor %}
+  </div>
+  {% endif %}
+  {% if section.advanced %}
+  <details class="advanced-options"{% if section.open %} open{% endif %}>
+    <summary>Advanced options <span class="sr-only">for {{ section.title }}</span></summary>
+    <div class="field-grid">
+      {% for field in section.advanced %}{% include 'control/editor_field.html' %}{% endfor %}
+    </div>
+  </details>
+  {% endif %}
+</section>
+{% endfor %}
+{% else %}
+<div class="field-grid">
+{% for field in form.visible_fields %}{% include 'control/editor_field.html' %}{% endfor %}
+</div>
+{% endif %}
+{% endwith %}
+<div class="actions editor-actions">
 <button class="primary" type="submit">Save changes</button>
-<a class="button" href="{% url 'instances' %}">Cancel</a>
+<a class="button" data-discard href="{% if cancel_url %}{{ cancel_url }}{% else %}{% url breadcrumb.parent %}{% endif %}">Cancel</a>
+<span class="muted small" data-unsaved hidden>Unsaved changes</span>
 </div>
 </form>
 </section>

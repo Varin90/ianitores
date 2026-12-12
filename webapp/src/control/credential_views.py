@@ -1,8 +1,10 @@
 from django.contrib import messages
 from uuid import uuid4
 from django.core.exceptions import ValidationError
+from django.db.models import Prefetch
 from django.shortcuts import get_object_or_404, redirect, render
 from django.http import HttpResponse, Http404
+from django.urls import reverse
 from django.views.decorators.http import require_http_methods
 
 from .auth import permitted
@@ -10,8 +12,8 @@ from .credential_forms import CAPolicyForm, CredentialActionForm
 from .credential_inventory import configure
 from .credential_policy import POLICY_FIELDS
 from .models import CertificateAuthority, ManagedCredential, CredentialGeneration, CredentialJob, Instance
-from .credential_status import credential_summary, actions_for
-from .credential_lifecycle import ACTIONS, request_action, control_job, audit
+from .credential_status import credential_summary, generation_summary, actions_for
+from .credential_lifecycle import ACTIONS, OPEN_STATES, request_action, control_job, audit
 
 
 @permitted(admin=True)
@@ -55,18 +57,24 @@ def browser_source(request):
         except Exception:
             form.add_error(None, 'HTTPS import failed. The saved certificate remains available; check input and database availability.')
     credential = CertificateAuthority.objects.get(scope='browser').credentials.filter(purpose='browser').select_related('active', 'desired').first()
-    return render(request, 'control/browser_source.html', {'form': form, 'source': source, 'credential': credential})
+    return render(request, 'control/browser_source.html', {'form': form, 'source': source, 'credential': credential,
+                  'current': generation_summary(credential.desired) if credential else None})
 
 
 @permitted(admin=True)
 @require_http_methods(['GET'])
 def authorities(request):
     items = []
-    for authority in CertificateAuthority.objects.select_related('policy', 'instance').order_by('scope', 'owner_key'):
-        credentials = []
-        for credential in authority.credentials.select_related('desired').order_by('purpose', 'owner_key'):
-            credentials.append(credential_summary(credential))
-        items.append({'authority': authority, 'credentials': credentials})
+    jobs = CredentialJob.objects.filter(state__in=OPEN_STATES).only('credential_id', 'state')
+    inventory = ManagedCredential.objects.select_related('desired', 'active', 'renewal').prefetch_related(
+        Prefetch('jobs', queryset=jobs, to_attr='open_jobs')).order_by('purpose', 'owner_key')
+    authorities = CertificateAuthority.objects.select_related('policy', 'instance').prefetch_related(
+        Prefetch('credentials', queryset=inventory)).order_by('scope', 'owner_key')
+    for authority in authorities:
+        credentials = [credential_summary(c, compact=True) for c in authority.credentials.all()]
+        items.append({'authority': authority, 'credentials': credentials,
+                      'root': next((c for c in credentials if c['purpose'] == 'ca'), None),
+                      'pending': sum(c['pending'] for c in credentials)})
     return render(request, 'control/authorities.html', {'authorities': items})
 
 
@@ -77,7 +85,8 @@ def authority_detail(request, authority_id):
     return render(request, 'control/authority_detail.html', {'authority': authority,
         'affected_instances': Instance.objects.filter(pk=authority.instance_id).select_related('daemon') if authority.instance_id else
             Instance.objects.exclude(desired_state='deleted').select_related('daemon'),
-        'credentials': [credential_summary(c) for c in authority.credentials.select_related('desired', 'active').order_by('purpose')]})
+        'credentials': [credential_summary(c) for c in authority.credentials.select_related(
+            'desired', 'active', 'renewal').order_by('purpose', 'owner_key')]})
 
 
 @permitted(admin=True)
@@ -157,4 +166,5 @@ def authority_configure(request, authority_id):
         except ValidationError as exc:
             form.add_error(None, ' '.join(exc.messages))
     return render(request, 'control/form.html', {'form': form, 'title': 'Configure CA policy',
+        'cancel_url': reverse('ca-detail', args=[authority.pk]),
         'subtitle': 'Validity applies to subsequent issuance. Renewal uses staged trust and verified runtime delivery.'})

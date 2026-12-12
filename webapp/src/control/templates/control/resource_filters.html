@@ -1,0 +1,18 @@
+<div class="resource-filters" hidden id="{{ kind }}-filters">
+  <div class="resource-query">
+    <label for="{{ kind }}-filter">{{ label }}</label>
+    <input type="search" id="{{ kind }}-filter" value="{{ q }}" placeholder="{{ placeholder }}" maxlength="100">
+  </div>
+  {% if status %}
+  <div>
+    <label for="{{ kind }}-status">Status</label>
+    <select id="{{ kind }}-status">
+      <option value="">All statuses</option>
+      <option value="enabled">Enabled</option>
+      <option value="disabled">Disabled</option>
+    </select>
+  </div>
+  {% endif %}
+  <button type="button" id="{{ kind }}-reset">Clear filters</button>
+  <span class="muted small" role="status" id="{{ kind }}-count"></span>
+</div>

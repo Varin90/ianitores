@@ -1,0 +1,9 @@
+<div class="editor-field{% if field.name == 'description' or field.name == 'dns_servers' or field.name == 'hash_algorithm' or field.field.widget.input_type == 'password' or field.widget_type == 'textarea' %} full-field{% endif %}">
+  {% if field.field.widget.input_type == 'checkbox' %}
+  <div class="editor-check">{{ field }} {{ field.label_tag }}</div>
+  {% else %}
+  {{ field.label_tag }} {{ field }}
+  {% endif %}
+  {% if field.help_text %}<span class="helptext" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</span>{% endif %}
+  {{ field.errors }}
+</div>

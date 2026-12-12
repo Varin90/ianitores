@@ -3,6 +3,7 @@ import hmac
 import io
 import zipfile
 from datetime import timedelta
+from urllib.parse import urlencode
 from uuid import UUID
 
 from django.conf import settings
@@ -13,15 +14,16 @@ from django.contrib.auth.forms import AuthenticationForm
 from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, transaction
-from django.db.models import Q
-from django.http import HttpResponse, JsonResponse
+from django.db.models import Count, Prefetch, Q
+from django.http import HttpResponse, JsonResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
-from . import bundles, services
+from . import bundles, dashboard, operational_status, services
 from .auth import permitted
-from .forms import AccountForm, DeviceForm, InstanceForm, VPNGroupForm, VPNUserForm, DaemonForm
+from .forms import AccountForm, ActivityFilterForm, DeviceForm, InstanceForm, VPNGroupForm, VPNUserForm, DaemonForm
 from .models import AuditEvent, DeviceCertificate, Instance, LoginThrottle, VPNGroup, VPNUser
 
 
@@ -75,31 +77,52 @@ def sign_out(request):
 
 @login_required
 def overview(request):
-    items = Instance.objects.exclude(desired_state="deleted")
-    return render(request, "control/overview.html", {"instances": items, "events": AuditEvent.objects.all()[:8]})
+    return render(request, "control/overview.html", dashboard.summary(request.user.is_superuser))
+
+
+INSTANCE_TABS = (('status', 'Overview'), ('configuration', 'Configuration'), ('access', 'Access'),
+                 ('certificates', 'Certificates'), ('diagnostics', 'Diagnostics'))
+
+
+def instance_options(request):
+    state = request.GET.get('state', 'all')
+    tab = request.GET.get('tab', 'status')
+    return {'state': state if state in ('running', 'stopped', 'deleted') else 'all',
+            'q': request.GET.get('q', '').strip()[:100],
+            'tab': tab if tab in dict(INSTANCE_TABS) else 'status'}
+
+
+def instance_return(request, instance_id):
+    # Only carry recognized list options back to this instance, never an arbitrary URL.
+    url = reverse('instance', args=[instance_id])
+    return url + '?' + urlencode(instance_options(request)) + '#detail' if request.GET else url
 
 
 @login_required
 def instances(request, instance_id=None):
     items = Instance.objects.all()
-    state = request.GET.get("state", "all")
+    options = instance_options(request)
+    state, query, tab = options['state'], options['q'], options['tab']
     if state == "deleted":
         items = items.filter(desired_state="deleted")
     else:
         items = items.exclude(desired_state="deleted")
         if state in ("running", "stopped"):
             items = items.filter(desired_state=state)
-    query = request.GET.get("q", "").strip()[:100]
     if query:
         items = items.filter(Q(name__icontains=query) | Q(description__icontains=query))
-    selected = get_object_or_404(Instance, pk=instance_id) if instance_id else items.first()
-    bundle = selected.bundles.first() if selected else None
-    tab = request.GET.get("tab", "status")
-    if tab not in ("status", "configuration", "access", "certificates"):
-        tab = "status"
+    items, selected = operational_status.present(items, instance_id)
+    if not instance_id and items:
+        selected = items[0]
+    bundle = selected.bundles.filter(revision=selected.revision).first() if selected else None
+    grants = selected.vpn_groups.annotate(member_count=Count('members')) if selected and tab == 'access' else []
     config = bundles.inspect(bundle).get("server.conf", "") if bundle and tab == "configuration" else ""
+    devices = selected.devices.select_related('user') if selected and tab == 'certificates' else []
+    applied = operational_status.applied_revocations(selected, bundle) if any(d.revoked_at for d in devices) else set()
     return render(request, "control/instances.html", {"instances": items, "selected": selected, "bundle": bundle,
-                  "tab": tab, "config_text": config, "device_form": DeviceForm(), "q": query, "state": state,
+                  "devices": devices, "applied_revocations": applied,
+                  **options, "tabs": INSTANCE_TABS, "options": QueryDict(urlencode(options)), "grants": grants,
+                  "config_text": config, "device_form": DeviceForm(),
                   "events": AuditEvent.objects.all()[:4]})
 
 
@@ -112,10 +135,12 @@ def instance_edit(request, instance_id=None):
         try:
             instance = services.save_instance(request.user, form.cleaned_data, instance_id)
             messages.success(request, "Configuration generated and saved for daemon delivery.")
-            return redirect("instance", instance_id=instance.id)
+            return redirect(instance_return(request, instance.id))
         except ValidationError as exc:
             form.add_error(None, exc)
     return render(request, "control/form.html", {"form": form, "title": "Edit instance" if instance else "Create instance",
+                  "cancel_url": instance_return(request, instance_id) if instance_id else
+                                reverse('instances') + ('?' + urlencode(instance_options(request)) if request.GET else ''),
                   "subtitle": "Settings and generated files are stored in the database. Instances are created stopped."})
 
 
@@ -131,8 +156,10 @@ def instance_action(request, instance_id, action):
             messages.success(request, "Request saved as a new revision for daemon delivery.")
         except ValidationError as exc:
             messages.error(request, " ".join(exc.messages))
-        return redirect("instance", instance_id=instance_id)
+        return redirect(instance_return(request, instance_id))
     return render(request, "control/confirm.html", {"title": f"{action.replace('-', ' ').title()}: {instance.name}",
+                  "destructive": action == "retire",
+                  "cancel_url": instance_return(request, instance_id),
                   "description": "This saves a new bundle for daemon synchronization. Stop, restart and configuration changes disconnect active clients when applied. Retiring permanently reserves the instance ID.", "button": "Confirm request"})
 
 
@@ -204,6 +231,16 @@ def users_delete(request):
     })
 
 
+def resource_return(request, destination):
+    filters = {}
+    query = request.GET.get('q', '').strip()[:100]
+    if query:
+        filters['q'] = query
+    if destination != 'groups' and request.GET.get('status') in ('enabled', 'disabled'):
+        filters['status'] = request.GET['status']
+    return reverse(destination) + ('?' + urlencode(filters) if filters else '')
+
+
 @permitted()
 @require_http_methods(["GET", "POST"])
 def user_edit(request, user_id=None):
@@ -216,8 +253,9 @@ def user_edit(request, user_id=None):
             form.add_error(None, exc)
         else:
             messages.success(request, "VPN user saved. Lost grants revoke device certificates and queue updated CRLs.")
-            return redirect("users")
+            return redirect(resource_return(request, 'users'))
     return render(request, "control/form.html", {"form": form, "title": "Edit VPN user" if user else "Create VPN user",
+                  "cancel_url": resource_return(request, 'users'),
                   "subtitle": "VPN identities are separate from management accounts. Disabling a user revokes their device certificates."})
 
 
@@ -269,7 +307,7 @@ def group_edit(request, group_id=None):
             form.add_error(None, exc)
         else:
             messages.success(request, "Group saved. Certificates losing their final grant have been revoked; delivery is pending.")
-            return redirect("groups")
+            return redirect(resource_return(request, 'groups'))
     selected_ids = []
     for value in form['members'].value() or []:
         try:
@@ -305,7 +343,7 @@ def group_edit(request, group_id=None):
         instance_candidates = available_instances.exclude(pk__in=instance_ids).filter(name__icontains=instance_search)[:50]
     return render(request, "control/group_form.html", {
         "form": form, "title": "Edit group" if group else "Create group",
-        "group": group,
+        "group": group, "cancel_url": resource_return(request, 'groups'),
         "members": visible_members, "member_count": members.count(),
         "all_members": members, "visible_member_ids": visible_ids,
         "member_filter": member_filter, "user_search": user_search, "candidates": candidates,
@@ -380,8 +418,19 @@ def device_revoke(request, device_id):
 @login_required
 def activity(request):
     from django.core.paginator import Paginator
-    page = Paginator(AuditEvent.objects.all(), 50).get_page(request.GET.get("page"))
-    return render(request, "control/activity.html", {"page": page})
+    form = ActivityFilterForm(request.GET)
+    events = AuditEvent.objects.none()
+    options = QueryDict(mutable=True)
+    if form.is_valid():
+        events = AuditEvent.objects.all()
+        for key, lookup in (('actor', 'actor_name__icontains'), ('resource', 'target__icontains'),
+                            ('action', 'action__icontains'), ('date', 'created_at__date')):
+            value = form.cleaned_data[key]
+            if value:
+                options[key] = str(value)
+                events = events.filter(**{lookup: value})
+    page = Paginator(events, 50).get_page(request.GET.get("page"))
+    return render(request, "control/activity.html", {"page": page, "form": form, "options": options})
 
 
 @permitted(admin=True)
@@ -418,9 +467,30 @@ def daemons(request):
     import base64
     trust = Path('/run/ianitores/credentials/browser-ca.crt')
     from .models import ManagedCredential
+    from .credential_status import generation_summary
     browser = ManagedCredential.objects.filter(purpose='browser').select_related('desired').first()
     names = browser.desired.metadata['sans'] if browser and browser.desired else []
-    return render(request, 'control/daemons.html', {'daemons': Daemon.objects.order_by('name'),
+    assigned = Instance.objects.exclude(desired_state='deleted').only(
+        'name', 'daemon_id', 'revision', 'applied_revision', 'observed_at')
+    nodes = Daemon.objects.order_by('name').prefetch_related(
+        Prefetch('instances', queryset=assigned, to_attr='assigned'))
+    identities = {c.owner_key: c for c in ManagedCredential.objects.filter(
+        purpose='daemon', authority__scope='control').select_related('desired', 'active')}
+    now = timezone.now()
+    for node in nodes:
+        node.contact, node.contact_style = dashboard.daemon_status(node, now)
+        node.recent_contact = node.last_contact and 0 <= (now - node.last_contact).total_seconds() < 60
+        if node.revoked:
+            node.contact, node.contact_style = 'Registration revoked', 'status-off'
+        identity = identities.get(str(node.pk))
+        if identity:
+            node.identity = generation_summary(identity.desired)
+            node.authority_id = identity.authority_id
+            node.verified_generation = identity.active.number if identity.active and identity.observed_at else None
+        if node.contact_style == 'status-ok':
+            node.applied = sum(not item.pending and item.observed_at is not None and
+                               abs(now - item.observed_at) <= operational_status.FRESHNESS for item in node.assigned)
+    return render(request, 'control/daemons.html', {'daemons': nodes,
         'form': DaemonForm(initial={'origin': settings.DAEMON_URL}),
         'management_origin': 'https://webapp:8443' if 'webapp' in names else settings.PUBLIC_URL,
         'daemon_ca': base64.b64encode(trust.read_bytes()).decode() if trust.exists() else ''})
@@ -439,7 +509,7 @@ def daemon_action(request, daemon_id, action):
             daemon_services.revoke(request.user, daemon)
             messages.success(request, 'Registration revoked. Remote shutdown will be confirmed only after acknowledgment.')
             return redirect('daemons')
-        return render(request, 'control/confirm.html', {'title': 'Revoke ' + daemon.name,
+        return render(request, 'control/confirm.html', {'title': 'Revoke ' + daemon.name, 'destructive': True,
             'description': 'Stops delivery and requests durable remote shutdown. An unreachable daemon can keep running until contacted or fenced externally.', 'button': 'Revoke daemon'})
     form = DaemonForm(request.POST or None, initial={'name': daemon.name, 'origin': daemon.origin})
     if action == 'correct':
@@ -468,8 +538,9 @@ def account_edit(request, account_id=None):
         try:
             services.save_account(request.user, form.cleaned_data, account_id)
             messages.success(request, "Management account saved.")
-            return redirect("administration")
+            return redirect(resource_return(request, 'administration'))
         except ValidationError as exc:
             form.add_error(None, exc)
     return render(request, "control/form.html", {"form": form, "title": "Edit account" if account else "Create management account",
+                  "cancel_url": resource_return(request, 'administration'),
                   "subtitle": "Viewers can inspect. Operators manage VPN instances and identities. Administrators also manage accounts and export private server bundles."})

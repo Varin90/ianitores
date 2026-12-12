@@ -35,6 +35,12 @@ def device_limit(config):
     return 1 if not config.get('allow_multiple_devices', True) else config.get('max_devices')
 
 
+class OptionError(ValueError):
+    def __init__(self, field, message):
+        self.field = field
+        super().__init__(message)
+
+
 def validate_options(config):
     o = options(config)
     if o['protocol'] not in ('udp', 'tcp'):
@@ -49,7 +55,7 @@ def validate_options(config):
             if str(address) != o['bind_address'] or address.is_multicast:
                 raise ValueError()
         except (ValueError, TypeError):
-            raise ValueError('Bind Address must be a canonical local IPv4 address.') from None
+            raise OptionError('bind_address', 'Bind Address must be a canonical local IPv4 address.') from None
     elif o['bind_address'] != '':
         raise ValueError('Bind Address must be a string.')
     if type(o['dh_param_bits']) is not int or o['dh_param_bits'] not in (0, 2048, 3072, 4096):
@@ -61,20 +67,21 @@ def validate_options(config):
     domain = o['dns_search_domain']
     if not isinstance(domain, str) or len(domain) > 253 or (domain and
             any(not re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?', p) for p in domain.split('.'))):
-        raise ValueError('Enter a valid DNS search domain.')
+        raise OptionError('dns_search_domain', 'Enter a valid DNS search domain.')
     for key, low, high in (('tunnel_mtu', 576, 1500), ('mss_mtu', 576, 1500),
                            ('fragment_mtu', 576, 1500), ('max_devices', 1, 1024)):
         value = o[key]
         if value is not None and (type(value) is not int or not low <= value <= high):
             raise ValueError('MTU or device limit is outside the permitted range.')
     if o['enable_ipv6'] and o['tunnel_mtu'] is not None and o['tunnel_mtu'] < 1280:
-        raise ValueError('IPv6 requires a tunnel MTU of at least 1280.')
+        raise OptionError('tunnel_mtu', 'IPv6 requires a tunnel MTU of at least 1280.')
     if o['protocol'] == 'tcp' and (o['fragment_mtu'] is not None or o['mss_mtu'] is not None or o['multihome']):
-        raise ValueError('Fragment MTU, MSS MTU and Multihome require UDP transport.')
+        field = 'fragment_mtu' if o['fragment_mtu'] is not None else 'mss_mtu' if o['mss_mtu'] is not None else 'multihome'
+        raise OptionError(field, 'Fragment MTU, MSS MTU and Multihome require UDP transport.')
     if o['mss_mtu'] and o['fragment_mtu'] and o['mss_mtu'] > o['fragment_mtu']:
-        raise ValueError('MSS MTU must not exceed Fragment MTU.')
+        raise OptionError('mss_mtu', 'MSS MTU must not exceed Fragment MTU.')
     if o['block_outside_dns'] and not config['dns_servers']:
-        raise ValueError('Block Outside DNS requires a reachable DNS server.')
+        raise OptionError('block_outside_dns', 'Block Outside DNS requires a reachable DNS server.')
     devices = config.get('devices', {})
     if not isinstance(devices, dict) or len(devices) > 4096:
         raise ValueError('Invalid device authorization map.')

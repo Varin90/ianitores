@@ -1,0 +1,12 @@
+<section class="panel activity-preview">
+  <h2>Recent activity</h2>
+  {% for event in events %}
+  <div class="dashboard-row">
+    <div>{{ event.action }}<small>{{ event.target }}</small></div>
+    <time class="muted small">{{ event.created_at|date:'d M H:i T' }}</time>
+  </div>
+  {% empty %}
+  <p class="muted">Changes appear here once you get started.</p>
+  {% endfor %}
+  <a href="{% url 'activity' %}">View activity →</a>
+</section>

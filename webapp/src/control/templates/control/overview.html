@@ -1,44 +1,77 @@
-{% extends 'control/base.html' %}{% block title %}Overview{% endblock %}{% block content %}
-<div class="page-heading">
-<div>
-<h1>Your network, in view.</h1>
-<p class="muted">Configuration health and outstanding actions.</p>
-</div>
-<a class="button" href="{% url 'instances' %}">Manage instances</a>
-</div>
-<section class="panel">
-<h2>Daemon synchronization{% if not delivery_enabled %} disabled{% endif %}</h2>
-{% for daemon in daemon_states %}<p><strong>{{ daemon.name }}</strong> · Last contact: {{ daemon.last_contact|default_if_none:"Not observed" }}</p><p class="muted">{{ daemon.error }}</p>{% empty %}<p>No registered daemons.</p>{% endfor %}
+{% extends 'control/base.html' %}
+{% block title %}Overview{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>Overview</h1>
+    <p class="muted">Checked {{ checked|date:"d M Y H:i:s T" }}</p>
+  </div>
+  <a class="button" href="{% url 'overview' %}">Refresh</a>
+</header>
+<section class="panel health-panel">
+  <h2 class="{{ health_style }}">{{ health }}</h2>
+  <p class="muted">Latest instance observation: {% if last_observation %}{{ last_observation|date:"d M Y H:i:s T" }}{% else %}none{% endif %}</p>
+  {% if alerts %}
+  <h3>Needs attention ({{ alerts|length }})</h3>
+  <ul class="attention">
+    {% for style, name, reason, url in alerts %}
+    <li><span class="{{ style }}">{{ reason }}</span>
+      {% if url %}<a href="{{ url }}">{{ name }} →</a>{% else %}{{ name }}{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if not instances %}
+  {% if not contacts %}
+  <p>Register a daemon before creating your first instance.</p>
+  {% if user.is_superuser %}<a class="button primary" href="{% url 'daemons' %}">Register daemon</a>{% endif %}
+  {% elif can_manage %}<a class="button primary" href="{% url 'instance-new' %}">Create your first instance</a>
+  {% else %}<p>No instances configured yet.</p>{% endif %}
+  {% endif %}
 </section>
-<section class="panel">
-<h2>Instance trust material</h2>
-<div class="table-scroll">
-<table>
-<thead>
-<tr>
-<th>Instance</th>
-<th>Desired state</th>
-<th>Server certificate expires</th>
-<th>CRL expires</th>
-</tr>
-</thead>
-<tbody>
-{% for instance in instances %}
-<tr>
-<td>
-<a href="{% url 'instance' instance.id %}">{{ instance.name }}</a>
-</td>
-<td>{{ instance.desired_state }}</td>
-<td>{{ instance.certificate_expires|date:'d M Y' }}</td>
-<td>{{ instance.crl_expires|date:'d M Y H:i' }} UTC</td>
-</tr>
-{% empty %}
-<tr>
-<td colspan="4">No instances configured yet.</td>
-</tr>
-{% endfor %}
-</tbody>
-</table>
+<nav class="summaries" aria-label="Resource summaries">
+  <a href="{% url 'instances' %}">Instances <strong>{{ healthy }} / {{ instances|length }}</strong><small>Healthy / total</small></a>
+  <a href="{% url 'users' %}">VPN users <strong>{{ enabled_users }} / {{ counts.users }}</strong><small>Enabled / total</small></a>
+  <a href="{% url 'groups' %}">Groups <strong>{{ counts.groups }}</strong><small>Total groups</small></a>
+  <a href="{% if user.is_superuser %}{% url 'daemons' %}{% else %}#contacts{% endif %}">Daemons <strong>{{ reporting }} / {{ contacts|length }}</strong><small>Reporting / active</small></a>
+</nav>
+<div class="dashboard-grid">
+  <section class="panel">
+    <h2>Instances</h2>
+    {% for item in instances %}
+    <div class="dashboard-row">
+      <div><a href="{% url 'instance' item.pk %}#detail">{{ item.name }}</a>
+        <small>{{ item.daemon.name }} · Desired {{ item.desired_state }}</small>
+      </div>
+      <div><span class="{{ item.runtime_style }}">{{ item.runtime_label }}</span>
+        <small class="{{ item.delivery_style }}">{{ item.delivery_label }}</small>
+      </div>
+    </div>
+    {% empty %}<p class="muted">No instances configured yet.</p>{% endfor %}
+  </section>
+  <section class="panel" id="contacts">
+    <h2>Daemon synchronization</h2>
+    {% for daemon in contacts %}
+    <div class="dashboard-row" id="daemon-{{ daemon.pk }}">
+      <div><strong>{{ daemon.name }}</strong>
+        <small>Last contact: {{ daemon.last_contact|date:"d M Y H:i:s T"|default:"Not observed" }}</small>
+        {% if daemon.error %}<small>{{ daemon.error }}</small>{% endif %}
+      </div>
+      <span class="{{ daemon.style }}">{{ daemon.label }}</span>
+    </div>
+    {% empty %}<p class="muted">No registered daemons.</p>{% endfor %}
+  </section>
+  <section class="panel">
+    <h2>Certificate health</h2>
+    {% for item in instances %}
+    <div class="dashboard-row">
+      <div><a href="{% url 'instance' item.pk %}?tab=certificates#detail">{{ item.name }}</a>
+        <small>Server expires {{ item.certificate_expires|date:"d M Y H:i:s T" }}</small>
+        <small>CRL expires {{ item.crl_expires|date:"d M Y H:i:s T" }}</small>
+      </div>
+      <span class="{{ item.cert_style }}">{{ item.cert_label }}</span>
+    </div>
+    {% empty %}<p class="muted">No instance certificates.</p>{% endfor %}
+  </section>
+  {% include 'control/recent_activity.html' %}
 </div>
-</section>
 {% endblock %}

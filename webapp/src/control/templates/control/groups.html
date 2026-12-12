@@ -1,51 +1,49 @@
 {% extends 'control/base.html' %}{% load static %}{% block title %}Groups{% endblock %}{% block content %}
-<script src="{% static 'group-members.js' %}?v=groups" defer></script>
+<script src="{% static 'group-members.js' %}?v=groups-editors-1" defer></script>
 <div class="page-heading">
 <div>
 <h1>Groups &amp; access</h1>
 <p class="muted">Give VPN users access to the instances they need.</p>
 </div>
 {% if can_manage %}
-<a class="button primary" href="{% url 'group-new' %}">+ Create group</a>
+<a data-editor-link class="button primary" href="{% url 'group-new' %}">+ Create group</a>
 {% endif %}
 </div>
 <section class="panel">
-<label for="group-filter">Filter by group, member or instance</label>
-<div class="search"><input type="search" id="group-filter" placeholder="Filter groups" maxlength="100"></div>
+{% include 'control/resource_filters.html' with kind='group' label='Filter by group, member or instance' placeholder='Filter groups' %}
 <div class="table-scroll">
-<table id="group-groups">
+<table id="group-groups" class="resources">
 <thead>
 <tr>
-<th>Group</th>
-<th>Members</th>
-<th>Instance grants</th>
-<th>
-</th>
+<th scope="col" data-sort>Group</th>
+<th scope="col" data-sort>Members</th>
+<th scope="col" data-sort>Instance grants</th>
+{% if can_manage %}<th scope="col" class="row-actions">Actions</th>{% endif %}
 </tr>
 </thead>
 <tbody>
 {% for group in groups %}
 <tr data-group-search="{{ group.name }} {% for member in group.members.all %}{{ member.name }} {% endfor %}{% for instance in group.instances.all %}{{ instance.name }} {% endfor %}">
-<td>{{ group.name }}</td>
-<td>
-{% for member in group.members.all %}{{ member.name }}{% if not forloop.last %}, {% endif %}{% empty %}No members{% endfor %}
+<td>{% if can_manage %}<a data-editor-link href="{% url 'group-edit' group.id %}">{{ group.name }}</a>{% else %}{{ group.name }}{% endif %}</td>
+<td data-label="Members" data-value="{{ group.members.all|length }}">
+<div class="resource-tags">{% for member in group.members.all %}<span>{{ member.name }}</span>{% empty %}No members{% endfor %}</div>
 </td>
-<td>
-{% for instance in group.instances.all %}{{ instance.name }}{% if not forloop.last %}, {% endif %}{% empty %}No grants{% endfor %}
+<td data-label="Instance grants" data-value="{{ group.instances.all|length }}">
+<div class="resource-tags">{% for instance in group.instances.all %}<a href="{% url 'instance' instance.pk %}#detail">{{ instance.name }}</a>{% empty %}No grants{% endfor %}</div>
 </td>
-<td>
 {% if can_manage %}
-<a href="{% url 'group-edit' group.id %}">Edit</a>
+<td class="row-actions">
+<a data-editor-link href="{% url 'group-edit' group.id %}" aria-label="Edit {{ group.name }}">Edit</a>
 <a class="danger-link" href="{% url 'group-delete' group.id %}">Delete group</a>
-{% endif %}
 </td>
+{% endif %}
 </tr>
 {% empty %}
 <tr>
-<td colspan="4">No groups yet. Create a group, add members and grant instances.</td>
+<td colspan="{% if can_manage %}4{% else %}3{% endif %}">No groups yet.</td>
 </tr>
 {% endfor %}
-<tr id="group-filter-empty" hidden><td colspan="4" role="status">No groups match this filter.</td></tr>
+<tr id="group-filter-empty" hidden><td colspan="{% if can_manage %}4{% else %}3{% endif %}" role="status">No groups match this filter.</td></tr>
 </tbody>
 </table>
 </div>

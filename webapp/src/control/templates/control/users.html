@@ -1,28 +1,33 @@
 {% extends 'control/base.html' %}{% load static %}{% block title %}VPN users{% endblock %}{% block content %}
-<script src="{% static 'group-members.js' %}?v=vpn-users" defer></script>
+<script src="{% static 'group-members.js' %}?v=editors-1" defer></script>
 <div class="page-heading"><div><h1>VPN users</h1>
 <p class="muted">People and their device identities. Management accounts are separate.</p></div>
-{% if can_manage %}<a class="button primary" href="{% url 'user-new' %}">+ Create VPN user</a>{% endif %}</div>
+{% if can_manage %}<a data-editor-link class="button primary" href="{% url 'user-new' %}">+ Create VPN user</a>{% endif %}</div>
 <section class="panel">
-<label for="user-filter">Filter by name, email or group</label>
-<div class="search"><input type="search" id="user-filter" value="{{ q }}" placeholder="Filter VPN users" maxlength="100"></div>
+{% include 'control/resource_filters.html' with kind='user' label='Filter by name, email or group' placeholder='Filter VPN users' status=True %}
 {% if can_manage %}<form method="post" action="{% url 'users-delete' %}">{% csrf_token %}{% endif %}
-<div class="table-scroll"><table id="group-users"><thead><tr>
-{% if can_manage %}<th scope="col">Select</th>{% endif %}
-<th scope="col">Name</th><th scope="col">Email</th><th scope="col">Groups</th><th scope="col">Status</th><th scope="col">Actions</th>
+<div class="table-scroll"><table class="resources" id="group-users"><thead><tr>
+{% if can_manage %}<th scope="col"><input id="user-all" type="checkbox" aria-label="Select all visible VPN users" hidden><noscript>Select</noscript></th>{% endif %}
+<th scope="col" data-sort>VPN user</th><th scope="col" data-sort>Groups</th><th scope="col" data-sort>Status</th>
+{% if can_manage %}<th scope="col" class="row-actions">Actions</th>{% endif %}
 </tr></thead><tbody>
 {% for vpn_user in users %}
-<tr data-user-search="{{ vpn_user.name }} {{ vpn_user.email }} {% for group in vpn_user.vpn_groups.all %}{{ group.name }} {% endfor %}">
+<tr data-user-search="{{ vpn_user.name }} {{ vpn_user.email }} {% for group in vpn_user.vpn_groups.all %}{{ group.name }} {% endfor %}" data-status="{{ vpn_user.enabled|yesno:'enabled,disabled' }}">
 {% if can_manage %}<td><input type="checkbox" name="users" value="{{ vpn_user.pk }}" aria-label="Select {{ vpn_user.name }}"></td>{% endif %}
-<td>{{ vpn_user.name }}</td><td>{{ vpn_user.email|default:'—' }}</td>
-<td>{% for group in vpn_user.vpn_groups.all %}{{ group.name }}{% if not forloop.last %}, {% endif %}{% empty %}No groups{% endfor %}</td>
-<td>{% if vpn_user.enabled %}Enabled{% else %}Disabled{% endif %}</td>
-<td>{% if can_manage %}<a href="{% url 'user-edit' vpn_user.pk %}">Edit</a>{% endif %}</td></tr>
-{% empty %}<tr><td colspan="{% if can_manage %}6{% else %}5{% endif %}">No VPN users yet.</td></tr>{% endfor %}
-<tr id="user-filter-empty" hidden><td colspan="{% if can_manage %}6{% else %}5{% endif %}" role="status">No VPN users match this filter.</td></tr>
+<td data-value="{{ vpn_user.name }}">{% if can_manage %}<a data-editor-link href="{% url 'user-edit' vpn_user.pk %}">{{ vpn_user.name }}</a>{% else %}{{ vpn_user.name }}{% endif %}
+{% if vpn_user.email %}<small class="identity-email">{{ vpn_user.email }}</small>{% endif %}</td>
+<td data-label="Groups"><div class="resource-tags">{% for group in vpn_user.vpn_groups.all %}<span>{{ group.name }}</span>{% empty %}No groups{% endfor %}</div></td>
+<td data-label="Status">{% include 'control/resource_status.html' with enabled=vpn_user.enabled %}</td>
+{% if can_manage %}<td class="row-actions"><a data-editor-link href="{% url 'user-edit' vpn_user.pk %}" aria-label="Edit {{ vpn_user.name }}">Edit</a></td>{% endif %}</tr>
+{% empty %}<tr><td colspan="{% if can_manage %}5{% else %}3{% endif %}">No VPN users yet.</td></tr>{% endfor %}
+<tr id="user-filter-empty" hidden><td colspan="{% if can_manage %}5{% else %}3{% endif %}" role="status">No VPN users match these filters.</td></tr>
 </tbody></table></div>
-{% if can_manage %}<p id="user-selection-status" class="muted" role="status" hidden></p>
-<button class="users-delete-button" type="submit" name="action" value="preview">Delete selected</button>
-<p class="helptext">Review the selected users on the next page before deleting. Checked users remain selected when hidden by the filter.</p>
+{% if can_manage %}
+<div class="selection-bar" id="user-selection-bar">
+<strong id="user-selection-status" role="status"></strong>
+<button id="user-clear" type="button" hidden>Clear selection</button>
+<button class="destructive" type="submit" name="action" value="preview">Review deletion</button>
+</div>
+<noscript><p class="helptext">Select up to 200 users, then review the selection before deleting.</p></noscript>
 </form>{% endif %}</section>
 {% endblock %}

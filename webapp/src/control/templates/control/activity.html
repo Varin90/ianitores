@@ -6,27 +6,34 @@
 </div>
 </div>
 <section class="panel">
+<form class="activity-filters" method="get" role="search" aria-label="Filter activity">
+  {% for field in form %}{% include 'control/editor_field.html' %}{% endfor %}
+  <div class="actions"><button class="primary" type="submit">Filter</button>
+  <a href="{% url 'activity' %}">Reset</a></div>
+</form>
+{% if not form.errors %}
+<p class="muted">{{ page.paginator.count }} event{{ page.paginator.count|pluralize }} · All times UTC</p>
 <div class="table-scroll">
-<table>
+<table class="activity-table">
 <thead>
 <tr>
 <th>Time (UTC)</th>
 <th>Actor</th>
 <th>Action</th>
-<th>Target</th>
+<th>Resource</th>
 </tr>
 </thead>
 <tbody>
 {% for event in page %}
 <tr>
-<td>{{ event.created_at|date:'d M Y H:i' }}</td>
-<td>{{ event.actor_name }}</td>
-<td>{{ event.action }}</td>
-<td>{{ event.target }}</td>
+<td data-label="Time (UTC)">{{ event.created_at|date:'d M Y H:i:s' }}</td>
+<td data-label="Actor">{{ event.actor_name }}</td>
+<td data-label="Action">{{ event.action }}</td>
+<td data-label="Resource">{{ event.target }}</td>
 </tr>
 {% empty %}
 <tr>
-<td colspan="4">No activity recorded.</td>
+<td colspan="4">{% if options %}No activity matches these filters.{% else %}No activity recorded.{% endif %}</td>
 </tr>
 {% endfor %}
 </tbody>
@@ -34,12 +41,13 @@
 </div>
 <nav class="pagination" aria-label="Activity pages">
 {% if page.has_previous %}
-<a href="?page={{ page.previous_page_number }}">← Previous</a>
+<a href="{% querystring options page=page.previous_page_number %}">← Previous</a>
 {% endif %}
 <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
 {% if page.has_next %}
-<a href="?page={{ page.next_page_number }}">Next →</a>
+<a href="{% querystring options page=page.next_page_number %}">Next →</a>
 {% endif %}
 </nav>
+{% endif %}
 </section>
 {% endblock %}

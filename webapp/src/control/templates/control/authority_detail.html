@@ -1,37 +1,87 @@
-{% extends 'control/base.html' %}{% block title %}CA status and management{% endblock %}{% block content %}
-<div class="page-heading"><div><h1>{{ authority.scope|title }} CA{% if authority.instance %}: {{ authority.instance.name }}{% endif %}</h1>
-<p>Database intent and last confirmed runtime observations are shown separately.</p></div></div>
-<a class="button" href="{% url 'ca-management' %}">All CAs</a>
-<a class="button" href="{% url 'ca-configure' authority.id %}">Configure</a>
-{% if authority.scope == 'browser' %}<a class="button" href="{% url 'https-source' %}">HTTPS certificate source</a>{% endif %}
-<h2>Affected instances</h2><ul>{% for instance in affected_instances %}<li>{{ instance.name }} · {{ instance.daemon.name }} · Desired state {{ instance.desired_state }}</li>{% empty %}<li>None recorded.</li>{% endfor %}</ul>
-<p>Manual and automatic renewal use staged trust, verified activation and bounded retirement. Missing observations remain unconfirmed.</p>
-{% if authority.blocked_at %}<p role="alert">Issuance blocked: {{ authority.blocked_reason }} at {{ authority.blocked_at }}. Existing remote trust is not confirmed removed. Fence unreachable consumers externally where required.</p>{% endif %}
+{% extends 'control/base.html' %}
+{% block title %}CA status and management{% endblock %}
+{% block content %}
+<header class="page-heading"><div>
+  <h1>{{ authority.scope|title }} CA{% if authority.instance %}: {{ authority.instance.name }}{% endif %}</h1>
+  <p class="muted">Staging records a target. Delivery and runtime verification are separate steps.</p>
+</div><a class="button" href="{% url 'ca-management' %}">All CAs</a></header>
+<section class="panel lifecycle">
+  <h2>Policy {{ authority.policy.revision }}</h2>
+  <p>CA validity {{ authority.policy.ca_days }} days · Rollout window {{ authority.policy.rollout_seconds }} seconds · Trust overlap {{ authority.policy.overlap_seconds }} seconds</p>
+  {% if authority.blocked_at %}<p role="alert">Issuance blocked: {{ authority.blocked_reason }} at {{ authority.blocked_at }}. Existing remote trust is not confirmed removed. Fence unreachable consumers externally where required.</p>{% endif %}
+  <details><summary>Affected instances</summary>
+    <ul>{% for instance in affected_instances %}<li>{{ instance.name }} · {{ instance.daemon.name }} · Desired state {{ instance.desired_state }}</li>{% empty %}<li>None recorded.</li>{% endfor %}</ul>
+  </details>
+  <div class="actions"><a href="{% url 'ca-configure' authority.id %}">Configure policy</a>
+  {% if authority.scope == 'browser' %}<a href="{% url 'https-source' %}">HTTPS certificate source</a>{% endif %}</div>
+</section>
 {% for credential in credentials %}
-<section class="panel"><h2>{{ credential.purpose }} · {{ credential.owner }}</h2>
-<p>Status: {{ credential.status }}{% if credential.external %} · Externally managed{% endif %} · Deployment: {{ credential.awaiting }}</p>
-<p>Configured desired generation: {{ credential.current.number|default:'Unknown' }} · Last confirmed runtime generation: {{ credential.active.number|default:'Unknown' }}</p>
-<p>Last confirmed runtime observation: {{ credential.observed_at|default:'Unknown' }}</p>
-<p>Next requested action: {{ credential.next_action|default:'None scheduled' }} · Last attempt: {{ credential.last_attempt|default:'None' }} · Last success: {{ credential.last_success|default:'Unconfirmed' }}</p>
-{% if credential.renewal %}<p>Automatic renewal: {{ credential.renewal.state }} · Due {{ credential.renewal.due_at }} · Next check {{ credential.renewal.next_check }} · Last checked {{ credential.renewal.last_checked|default:'Not checked' }} · {{ credential.renewal.error }}</p>{% endif %}
-<h3>Affected consumers</h3><ul>{% for consumer in credential.consumers %}<li>{{ consumer.name }} · {{ consumer.connectivity }} · Last contact {{ consumer.last_contact|default:'Unknown' }}</li>{% endfor %}</ul>
-<div class="actions">{% for action, label in credential.actions %}<a class="button" href="{% url 'ca-action' credential.id action %}">{{ label }}</a>{% endfor %}</div>
-<details><summary>Configured public material</summary>{% include 'control/credential_generation.html' with generation=credential.current %}</details>
-<details><summary>Generation history, pending and retiring material</summary>
-{% for generation in credential.history %}{% include 'control/credential_generation.html' %}{% empty %}<p>No generations.</p>{% endfor %}</details>
-<h3>Lifecycle jobs</h3>
-{% for job in credential.jobs %}<article>
-<p><code>{{ job.id }}</code> · {{ job.action }} · {{ job.state }}{% if job.parent_id %} · Dependent of {{ job.parent_id }}{% endif %}</p>
-<p>Base generation {{ job.base|default:'None' }} → Target {{ job.target|default:'None' }} · Reason {{ job.reason|default:'Routine refresh' }}</p>
-<p>Last attempt {{ job.last_attempt|default:'None' }} · Last success {{ job.last_success|default:'Unconfirmed' }} · Next retry {{ job.next_attempt|default:'Not scheduled' }}</p>
-<p>Deadline {{ job.deadline }} · Old-trust overlap until {{ job.overlap_until }}{% if job.emergency %} · Emergency: no normal overlap{% endif %}</p>
-<p>{{ job.error }}</p>
-<p>Rollout phase: {{ job.rollout_phase }}</p>
-{% if job.can_ack_trust %}<form method="post" action="{% url 'ca-job-action' job.id 'trust-installed' %}">{% csrf_token %}<input type="hidden" name="fingerprint" value="{{ job.fingerprint }}"><p>Install the replacement public CA in operator browsers. Confirm fingerprint <code>{{ job.fingerprint }}</code>.</p><button type="submit">I installed this browser CA trust</button></form>{% endif %}
-{% if job.can_ack_trust %}<details><summary>Stage a daemon management-origin change</summary><p>The daemon verifies the replacement HTTPS certificate at the new origin before saving it. The certificate must cover the new name.</p><form method="post" action="{% url 'ca-job-action' job.id 'management-origin' %}">{% csrf_token %}<label>Daemon UUID <input name="daemon_id" required></label><label>New HTTPS origin <input type="url" name="origin" required></label><button type="submit">Stage origin</button></form><p>{{ job.origin_changes }}</p></details>{% endif %}
-<ul>{% for participant in job.participants %}<li>{{ participant.consumer }} · {{ participant.state }} · Confirmed generation {{ participant.generation|default:'Unknown' }} at {{ participant.acknowledged_at|default:'Unknown' }} · {{ participant.error }}</li>{% endfor %}</ul>
-{% if job.can_retry %}<form method="post" action="{% url 'ca-job-action' job.id 'retry' %}">{% csrf_token %}<button type="submit">Request delivery / retry</button></form>{% endif %}
-{% if job.can_recover %}<form method="post" action="{% url 'ca-job-action' job.id 'recover' %}">{% csrf_token %}<p>Recovery uses replacement trust only and never extends retired trust. Offline peers may require fencing and explicit replacement; clients may need fresh profiles.</p><button type="submit">Recover using replacement trust only</button></form>{% endif %}
-{% if job.can_cancel %}<form method="post" action="{% url 'ca-job-action' job.id 'cancel' %}">{% csrf_token %}<button type="submit">Cancel unactivated operation</button></form>{% endif %}
-</article>{% empty %}<p>No lifecycle jobs.</p>{% endfor %}
-</section>{% endfor %}{% endblock %}
+<section class="panel lifecycle" id="{% if credential.purpose == 'daemon' %}identity-{{ credential.owner }}{% else %}credential-{{ credential.id }}{% endif %}">
+  <div class="lifecycle-heading"><h2>{{ credential.purpose }} · {{ credential.owner }}</h2>
+    {% if credential.external %}<span>Externally managed · {{ credential.current.source }}</span>{% endif %}
+  </div>
+  <div class="lifecycle-grid">
+    <div>Configured certificate or CRL
+      {% include 'control/validity.html' with generation=credential.current %}
+    </div>
+    <div>Runtime
+      <strong class="{% if credential.verified %}status-ok{% else %}status-unknown{% endif %}">{% if credential.verified %}Verified generation {{ credential.active.number }}{% else %}Configured generation unconfirmed{% endif %}</strong>
+      <small>Last confirmed generation: {{ credential.active.number|default:'Unknown' }} · {{ credential.observed_at|date:"d M Y H:i:s T"|default:'No observation' }}</small>
+    </div>
+    <div>Renewal
+      <strong>{% if credential.external %}External replacement required{% else %}{{ credential.renewal.state|default:'Schedule unknown' }}{% endif %}</strong>
+      <small>Due {{ credential.renewal.due_at|date:"d M Y H:i:s T"|default:'Unknown' }}</small>
+      {% if credential.renewal.error %}<p class="pending">{{ credential.renewal.error }}</p>{% endif %}
+    </div>
+  </div>
+  {% for job in credential.jobs %}
+  <details{% if job.open %} open{% endif %}>
+    <summary>{{ job.action }} · {{ job.state }} · Phase: {{ job.rollout_phase }}{% if job.open %} · {{ job.outstanding }} outstanding acknowledgement{{ job.outstanding|pluralize }}{% endif %}</summary>
+    <p><code>{{ job.id }}</code>{% if job.parent_id %} · Dependent of {{ job.parent_id }}{% endif %} · {{ job.reason|default:'Routine refresh' }}</p>
+    <p>Base generation {{ job.base|default:'None' }} → Target {{ job.target|default:'None' }}</p>
+    <p class="{% if job.overdue %}status-error{% endif %}">Deadline {{ job.deadline|date:"d M Y H:i:s T"|default:'None' }}{% if job.overdue %} · Overdue{% endif %} · {% if job.emergency %}Emergency: no normal overlap{% else %}Old-trust overlap until {{ job.overlap_until|date:"d M Y H:i:s T"|default:'Not set' }}{% endif %}</p>
+    <p>Last attempt {{ job.last_attempt|default:'None' }} · Last success {{ job.last_success|default:'Unconfirmed' }} · Next retry {{ job.next_attempt|default:'Not scheduled' }}</p>
+    {% if job.error %}<p class="pending">{{ job.error }}</p>{% endif %}
+    <ul>{% for participant in job.participants %}
+      <li>{{ participant.consumer }} · {{ participant.state }}{% if participant.phase %} ({{ participant.phase }}){% endif %}
+        {% if participant.verified %} · Verified{% elif participant.reported %} · Installation reported{% elif participant.deferred %} · Due at switch{% elif job.open %} · Awaiting acknowledgement{% endif %}
+        · Generation {{ participant.generation|default:'Unknown' }} · {{ participant.acknowledged_at|date:"d M Y H:i:s T"|default:'No acknowledgement' }} {{ participant.error }}</li>
+    {% endfor %}</ul>
+    {% if job.can_retry or job.can_recover or job.can_cancel or job.can_ack_trust %}
+    <details><summary>Delivery and recovery actions</summary>
+      {% if job.can_ack_trust %}
+      <form method="post" action="{% url 'ca-job-action' job.id 'trust-installed' %}">{% csrf_token %}
+        <input type="hidden" name="fingerprint" value="{{ job.fingerprint }}">
+        <p>Install the replacement public CA in operator browsers. Confirm fingerprint <code>{{ job.fingerprint }}</code>.</p>
+        <button type="submit">I installed this browser CA trust</button>
+      </form>
+      <details><summary>Stage a daemon management-origin change</summary>
+        <p>The daemon verifies the replacement HTTPS certificate at the new origin before saving it. The certificate must cover the new name.</p>
+        <form method="post" action="{% url 'ca-job-action' job.id 'management-origin' %}">{% csrf_token %}
+          <label>Daemon UUID <input name="daemon_id" required></label><label>New HTTPS origin <input type="url" name="origin" required></label>
+          <button type="submit">Stage origin</button>
+        </form><p>{{ job.origin_changes }}</p>
+      </details>
+      {% endif %}
+      {% if job.can_retry %}<form method="post" action="{% url 'ca-job-action' job.id 'retry' %}">{% csrf_token %}<button type="submit">Request delivery / retry</button></form>{% endif %}
+      {% if job.can_recover %}<form method="post" action="{% url 'ca-job-action' job.id 'recover' %}">{% csrf_token %}<p>Recovery uses replacement trust only and never extends retired trust. Offline peers may require fencing and explicit replacement; clients may need fresh profiles.</p><button type="submit">Recover using replacement trust only</button></form>{% endif %}
+      {% if job.can_cancel %}<form method="post" action="{% url 'ca-job-action' job.id 'cancel' %}">{% csrf_token %}<button type="submit">Cancel unactivated operation</button></form>{% endif %}
+    </details>
+    {% endif %}
+  </details>
+  {% endfor %}
+  <details><summary>Affected consumers and scheduling</summary>
+    <ul>{% for consumer in credential.consumers %}<li>{{ consumer.name }} · {{ consumer.connectivity }} · Last contact {{ consumer.last_contact|default:'Unknown' }}</li>{% endfor %}</ul>
+    <p>Next action: {{ credential.next_action|default:'None scheduled' }} · Last attempt: {{ credential.last_attempt|default:'None' }} · Last success: {{ credential.last_success|default:'Unconfirmed' }}</p>
+    <p>Next check {{ credential.renewal.next_check|default:'Unknown' }} · Last checked {{ credential.renewal.last_checked|default:'Not checked' }}</p>
+  </details>
+  <details><summary>Configured public material</summary>{% include 'control/credential_generation.html' with generation=credential.current %}</details>
+  <details><summary>Generation history, pending and retiring material</summary>
+    {% for generation in credential.history %}{% include 'control/credential_generation.html' %}{% empty %}<p>No generations.</p>{% endfor %}
+  </details>
+  {% if credential.actions %}<details><summary>Change credentials</summary>
+    <div class="actions">{% for action, label in credential.actions %}<a class="button" href="{% url 'ca-action' credential.id action %}">{{ label }}</a>{% endfor %}</div>
+  </details>{% endif %}
+</section>
+{% endfor %}
+{% endblock %}

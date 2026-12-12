@@ -1,0 +1,13 @@
+{% load l10n %}
+{% if generation %}
+<div class="validity">
+  <div class="lifecycle-heading">
+    <strong class="{{ generation.style }}">{{ generation.label }}</strong>
+    {% if generation.lifetime %}<span>{{ generation.lifetime.remaining_percent|floatformat:1 }}% remaining</span>{% endif %}
+  </div>
+  {% if generation.lifetime %}
+  <progress aria-label="Remaining lifetime" max="100" value="{{ generation.lifetime.remaining_percent|unlocalize }}"></progress>
+  {% endif %}
+  <small>Generation {{ generation.number }} · Expires {{ generation.expires|date:"d M Y H:i:s T"|default:"Unknown" }}</small>
+</div>
+{% else %}<p class="status-unknown">No configured generation.</p>{% endif %}

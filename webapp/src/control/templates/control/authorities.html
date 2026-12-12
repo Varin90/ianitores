@@ -1,20 +1,39 @@
-{% extends 'control/base.html' %}{% block title %}CA Management{% endblock %}{% block content %}
-<div class="page-heading"><div><h1>CA Management</h1><p class="muted">Certificate inventory and future issuance policies.</p></div></div>
-<p>Manual and automatic renewal stage database generations. Activation requires verified runtime delivery and trust acknowledgements.</p>
-<p><a class="button" href="{% url 'peer-tokens' %}">Peer token rotation</a></p>
+{% extends 'control/base.html' %}
+{% block title %}CA Management{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>CA Management</h1><p class="muted">Validity describes configured certificates. Runtime activation requires separate confirmation.</p></div>
+  <a class="button" href="{% url 'peer-tokens' %}">Peer token rotation</a>
+</header>
+<div class="authority-grid">
 {% for item in authorities %}
-<section class="panel">
-<h2>{{ item.authority.scope|title }} CA{% if item.authority.instance %}: {{ item.authority.instance.name }}{% endif %}</h2>
-<p>Policy revision {{ item.authority.policy.revision }} · CA validity {{ item.authority.policy.ca_days }} days</p>
-<a class="button" href="{% url 'ca-configure' item.authority.id %}">Configure</a>
-<a class="button" href="{% url 'ca-detail' item.authority.id %}">Status and management</a>
-{% if item.authority.blocked_at %}<p>Issuance blocked: {{ item.authority.blocked_reason }} since {{ item.authority.blocked_at }}. Remote trust removal remains unconfirmed.</p>{% endif %}
-{% for credential in item.credentials %}
-<details><summary>{{ credential.purpose }} · {{ credential.owner }} · {{ credential.status }}{% if credential.external %} · Externally managed{% endif %}</summary>
-<p>Deployment: {{ credential.awaiting }}. Confirmed generation: {{ credential.active.number|default:'Unknown' }}.</p>
-{% include 'control/credential_generation.html' with generation=credential.current %}
-</details>
-{% empty %}<p>No certificates recorded.</p>{% endfor %}
+<section class="panel lifecycle">
+  <div class="lifecycle-heading">
+    <h2>{{ item.authority.scope|title }} CA{% if item.authority.instance %}: {{ item.authority.instance.name }}{% endif %}</h2>
+    {% if item.pending %}<span class="pending">{{ item.pending }} open operation{{ item.pending|pluralize }}</span>{% endif %}
+  </div>
+  {% if item.authority.blocked_at %}<p role="alert">Issuance blocked: {{ item.authority.blocked_reason }} since {{ item.authority.blocked_at }}. Remote trust removal remains unconfirmed.</p>{% endif %}
+  {% include 'control/validity.html' with generation=item.root.current %}
+  <p>Policy {{ item.authority.policy.revision }} · CA validity {{ item.authority.policy.ca_days }} days</p>
+  <p class="muted">Renewal at 25% remaining · {{ item.root.renewal.state|default:"Schedule unknown" }}<br>
+    Due {{ item.root.renewal.due_at|date:"d M Y H:i:s T"|default:"Unknown" }}</p>
+  {% if item.root.renewal.error %}<p class="pending">{{ item.root.renewal.error }}</p>{% endif %}
+  {% for credential in item.credentials %}{% if credential.external %}
+  <p class="muted">{{ credential.purpose|title }} · Externally managed ({{ credential.current.source }})</p>
+  {% endif %}{% endfor %}
+  <div class="actions">
+    <a class="button" href="{% url 'ca-detail' item.authority.id %}">Status and management</a>
+    <a href="{% url 'ca-configure' item.authority.id %}">Configure</a>
+  </div>
+  <details><summary>Credential inventory ({{ item.credentials|length }})</summary>
+  {% for credential in item.credentials %}
+    <details><summary>{{ credential.purpose }} · {{ credential.owner }} · {{ credential.status }}</summary>
+      <p>Deployment: {{ credential.awaiting }} · Last confirmed generation: {{ credential.active.number|default:'Unknown' }}</p>
+      {% include 'control/credential_generation.html' with generation=credential.current %}
+    </details>
+  {% empty %}<p>No certificates recorded.</p>{% endfor %}
+  </details>
 </section>
 {% empty %}<p>No CA inventory recorded. It is populated after successful vault bootstrap.</p>{% endfor %}
+</div>
 {% endblock %}

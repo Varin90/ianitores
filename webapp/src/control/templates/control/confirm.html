@@ -5,8 +5,8 @@
 <form method="post">
 {% csrf_token %}
 <div class="actions">
-<button class="primary" type="submit">{{ button }}</button>
-<a class="button" href="{% url 'instances' %}">Cancel</a>
+<button class="{% if destructive %}danger{% else %}primary{% endif %}" type="submit">{{ button }}</button>
+<a class="button" href="{% if cancel_url %}{{ cancel_url }}{% else %}{% url breadcrumb.parent %}{% endif %}">Cancel</a>
 </div>
 </form>
 </section>

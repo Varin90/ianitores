@@ -1,0 +1,17 @@
+{% load editor %}
+{% if form.is_bound %}{{ form|original_values|json_script:"editor-original" }}{% endif %}
+{% if form.errors %}
+<div class="notice error editor-errors" role="alert" tabindex="-1">
+  <strong>Check the following before saving</strong>
+  <ul>
+  {% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}
+  {% for field in form %}
+    {% for error in field.errors %}
+    <li>{% if field.is_hidden %}{{ field.label }}: {{ error }}
+      {% elif field.name == 'members' or field.name == 'instances' %}<a href="#{{ field.name }}-heading">{{ field.label }}: {{ error }}</a>
+      {% else %}<a href="#{{ field.auto_id }}">{{ field.label }}: {{ error }}</a>{% endif %}</li>
+    {% endfor %}
+  {% endfor %}
+  </ul>
+</div>
+{% endif %}

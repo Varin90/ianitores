@@ -6,7 +6,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>
 {% block title %}Ianitores{% endblock %} · OpenVPN management</title>
-<link rel="stylesheet" href="{% static 'app.css' %}?v=20261211-user-button-spacing">
+<link rel="stylesheet" href="{% static 'app.css' %}?v=acceptance-1">
+<script src="{% static 'copy.js' %}?v=1" defer></script>
+<script src="{% static 'submission.js' %}?v=1" defer></script>
 <link rel="icon" href="{% static 'doorway.svg' %}" type="image/svg+xml">
 </head>
 <body>
@@ -40,83 +42,31 @@
 <circle cx="12" cy="12" r="2.5"/>
 <path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>
 </symbol>
+<symbol id="nav-daemon" viewBox="0 0 24 24">
+<rect x="8" y="2" width="8" height="6" rx="1.5"/>
+<path d="M12 8v4M5 16v-4h14v4"/>
+<rect x="2" y="16" width="6" height="6" rx="1.5"/>
+<rect x="16" y="16" width="6" height="6" rx="1.5"/>
+</symbol>
+<symbol id="nav-certificate" viewBox="0 0 24 24">
+<path d="M12 2 3.5 5v6c0 5 4 9 8.5 11 4.5-2 8.5-6 8.5-11V5Z M8 11l3 3 5-6"/>
+</symbol>
+<symbol id="nav-exit" viewBox="0 0 24 24">
+<path d="M10 3H4v18h6M10 12h11m-5-5 5 5-5 5"/>
+</symbol>
 </defs>
 </svg>
 {% if user.is_authenticated %}
-<aside class="rail">
-<a class="brand" href="{% url 'overview' %}" aria-label="Ianitores overview">
-<img src="{% static 'doorway.svg' %}" alt="" width="44" height="44">
-</a>
-<nav aria-label="Main navigation">
-<a href="{% url 'overview' %}" {% if section == 'overview' %}aria-current="page"{% endif %}>
-<span aria-hidden="true">
-<svg>
-<use href="#nav-grid"/>
-</svg>
-</span>Overview</a>
-<a href="{% url 'instances' %}" {% if section == 'instances' or section == 'instance' or section == 'instance-new' or section == 'instance-edit' %}aria-current="page"{% endif %}>
-<span aria-hidden="true">
-<svg>
-<use href="#nav-server"/>
-</svg>
-</span>Instances</a>
-<a href="{% url 'users' %}" {% if section == 'users' or section == 'user-edit' or section == 'user-new' %}aria-current="page"{% endif %}>
-<span aria-hidden="true">
-<svg>
-<use href="#nav-user"/>
-</svg>
-</span>VPN users</a>
-<a href="{% url 'groups' %}" {% if section == 'groups' or section == 'group-edit' or section == 'group-new' %}aria-current="page"{% endif %}>
-<span aria-hidden="true">
-<svg>
-<use href="#nav-group"/>
-</svg>
-</span>Groups</a>
-<a href="{% url 'activity' %}" {% if section == 'activity' %}aria-current="page"{% endif %}>
-<span aria-hidden="true">
-<svg>
-<use href="#nav-activity"/>
-</svg>
-</span>Activity</a>
-{% if user.is_superuser %}
-<a href="{% url 'ca-management' %}" {% if section == 'ca-management' or section == 'ca-configure' or section == 'ca-detail' or section == 'ca-action' %}aria-current="page"{% endif %}><span aria-hidden="true"><svg><use href="#nav-settings"/></svg></span>CA Management</a>
-<a href="{% url 'daemons' %}" {% if section == 'daemons' or section == 'daemon-action' %}aria-current="page"{% endif %}><span aria-hidden="true"><svg><use href="#nav-server"/></svg></span>Daemons</a>
-<a class="admin-link" href="{% url 'administration' %}" {% if section == 'administration' %}aria-current="page"{% endif %}>
-<span aria-hidden="true">
-<svg>
-<use href="#nav-settings"/>
-</svg>
-</span>Admin</a>
-{% endif %}
-</nav>
-<small>IANITORES</small>
-</aside>
+{% include 'control/sidebar.html' %}
+<script src="{% static 'navigation.js' %}?v=1"></script>
 <div class="workspace">
-<header class="topbar">
-<div class="pills">
-<span>Instances <b>{{ counts.instances }}</b>
-</span>
-<span>VPN users <b>{{ counts.users }}</b>
-</span>
-<span>Groups <b>{{ counts.groups }}</b>
-</span>
-<span class="pending">Pending <b>{{ counts.pending }}</b>
-</span>
-</div>
-<div class="account">
-<span class="avatar">{{ user.username|first|upper }}</span>
-<div>
-<strong>{{ user.username }}</strong>
-<small>
-{% if user.is_superuser %}Administrator{% elif can_manage %}Operator{% else %}Viewer{% endif %}
-</small>
-</div>
-<form action="{% url 'logout' %}" method="post">
-{% csrf_token %}
-<button class="text-button" type="submit">Sign out</button>
-</form>
-</div>
-</header>
+{% if breadcrumb %}
+<nav class="breadcrumbs" aria-label="Breadcrumb">
+<a href="{% url breadcrumb.parent %}">{{ breadcrumb.label }}</a>
+<span aria-hidden="true">/</span>
+<span aria-current="page">{% if section == 'instance' %}{{ selected.name }}{% else %}{{ breadcrumb.page }}{% endif %}</span>
+</nav>
+{% endif %}
 {% else %}
 <div class="login-workspace">
 {% endif %}
@@ -125,7 +75,7 @@
 <div class="notice {{ message.tags }}" role="status">{{ message }}</div>
 {% endfor %}{% block content %}{% endblock %}
 </main>
-<footer>Ianitores · Configuration stored in your database · {% if delivery_enabled %}Daemon synchronization enabled{% else %}Daemon synchronization disabled{% endif %}</footer>
+<footer>Ianitores · Configuration stored in your database</footer>
 </div>
 </body>
 </html>
