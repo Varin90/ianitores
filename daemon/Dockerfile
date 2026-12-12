@@ -1,4 +1,4 @@
-FROM ubuntu:26.04
+FROM ubuntu:26.04 AS daemon-base
 
 ENV DEBIAN_FRONTEND=noninteractive PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     PYTHONPATH=/usr/local/lib/ianitores
@@ -15,3 +15,22 @@ STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s \
     CMD ["/usr/local/bin/ianitores-daemon", "healthcheck"]
 ENTRYPOINT ["/usr/local/bin/ianitores-daemon"]
+
+# Opt-in qualification image. Do not ship the package runner until the
+# restricted-runtime probes pass and the deployment model is approved.
+FROM daemon-base AS spot-probe
+COPY docker/spot-apt.conf /etc/apt/apt.conf.d/99ianitores
+RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
+    && chmod 755 /usr/sbin/policy-rc.d \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends python3-apt unattended-upgrades tzdata \
+    && rm -f /etc/dpkg/dpkg.cfg.d/docker-apt-speedup \
+    && mkdir -p /var/cache/ianitores-apt/tmp \
+    && chmod 1777 /var/cache/ianitores-apt/tmp \
+    && mkdir -p /etc/systemd/system /etc/needrestart/conf.d \
+    && ln -sf /dev/null /etc/systemd/system/apt-daily.timer \
+    && ln -sf /dev/null /etc/systemd/system/apt-daily-upgrade.timer \
+    && printf '$nrconf{restart} = "l";\n' > /etc/needrestart/conf.d/ianitores.conf \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM daemon-base AS production

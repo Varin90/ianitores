@@ -3,4 +3,5 @@
 !src/**
 !docker/
 !docker/ianitores-daemon
+!docker/spot-apt.conf
 **/__pycache__/

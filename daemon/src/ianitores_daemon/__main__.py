@@ -16,6 +16,7 @@ from .api import application, health_application, tls_context
 from .config import Settings
 from .network import Network
 from .supervisor import Supervisor
+from . import updates
 
 
 async def healthcheck():
@@ -55,6 +56,7 @@ async def serve():
         credentials = Credentials(owner, supervisor, Path('/var/lib/ianitores-daemon/identity.json'))
         context = credentials.tls()
         await supervisor.restore()
+        inventory = asyncio.create_task(updates.startup(supervisor, owner))
         api = web.AppRunner(application(supervisor), access_log=None, shutdown_timeout=20,
                             keepalive_timeout=10, max_line_size=4096, max_field_size=4096)
         health = web.AppRunner(health_application(supervisor), access_log=None)
@@ -91,6 +93,8 @@ async def serve():
                 await supervisor.task
                 raise RuntimeError("Supervisor stopped unexpectedly")
         finally:
+            inventory.cancel()
+            await asyncio.gather(inventory, return_exceptions=True)
             confirmation.cancel()
             if credential_task:
                 credential_task.cancel()
@@ -105,20 +109,41 @@ async def serve():
 
 def main():
     parser = argparse.ArgumentParser(description="Ianitores OpenVPN daemon")
-    parser.add_argument("command", choices=("serve", "healthcheck", "reset-unprovisioned"), nargs="?", default="serve")
+    parser.add_argument("command", choices=("serve", "healthcheck", "reset-unprovisioned",
+                                           "inventory", "inventory-refresh"), nargs="?", default="serve")
+    parser.add_argument('--cursor', type=int, help='Inventory history sequence to resume after')
     args = parser.parse_args()
+    if args.cursor is not None and (args.command != 'inventory' or args.cursor < 0):
+        parser.error('--cursor requires inventory and a nonnegative sequence')
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     if args.command == "healthcheck":
         sys.exit(asyncio.run(healthcheck()))
     try:
+        if args.command in ('inventory', 'inventory-refresh'):
+            import json
+            from .enrollment import STATE
+            owner = json.loads((STATE / 'identity.json').read_bytes())
+            engine = updates.UpdateEngine(STATE, owner, 1)
+            if args.command == 'inventory-refresh':
+                result = engine.scan(refresh=True)
+            else:
+                result = None
+            print(json.dumps(engine.status(args.cursor or 0)))
+            sys.exit(0 if result in (None, 'checked') else 1)
         if args.command == 'reset-unprovisioned':
             from .enrollment import reset_unprovisioned
             reset_unprovisioned()
             return
         asyncio.run(serve())
+    except updates.Busy:
+        logging.error('Package maintenance already in progress')
+        sys.exit(1)
     except Exception:
         # Exceptions from crypto/file libraries can include sensitive input.
-        logging.error("Daemon startup or supervision failed; check configuration, permissions and runtime prerequisites")
+        if args.command in ('inventory', 'inventory-refresh'):
+            logging.error('Inventory unavailable; check enrollment, journal integrity and cursor')
+        else:
+            logging.error("Daemon startup or supervision failed; check configuration, permissions and runtime prerequisites")
         sys.exit(1)
 
 
