@@ -58,6 +58,22 @@ class UpdatePolicy(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
 
+class DaemonUpdateState(models.Model):
+    """Bounded protocol checkpoint. Never reused by replacement registrations."""
+    daemon = models.OneToOneField(Daemon, primary_key=True, on_delete=models.PROTECT, related_name='spot')
+    enrollment = models.UUIDField()
+    generation = models.PositiveIntegerField()
+    cursor = models.PositiveBigIntegerField(default=0)
+    summary = models.JSONField(default=dict)
+    events = models.JSONField(default=list)
+    gap = models.BooleanField(default=False)
+    command = models.JSONField(null=True)
+    confirmed = models.UUIDField(null=True)
+    heartbeat = models.DateTimeField(null=True)
+    next_poll = models.DateTimeField(null=True)
+    error = models.CharField(max_length=40, blank=True)
+
+
 class UpdateGrant(models.Model):
     """Expiry prevents new starts; only verification or recovery frees the slot."""
     job = models.UUIDField(primary_key=True)

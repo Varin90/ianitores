@@ -16,7 +16,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
 from .auth import permitted
-from .models import Daemon, UpdateGrant, UpdatePolicy
+from .models import Daemon, DaemonUpdateState, UpdateGrant, UpdatePolicy
 from .services import audit, lock
 
 
@@ -146,6 +146,10 @@ def save(actor, daemon, form):
     scope = str(daemon.pk) if daemon else 'fleet'
     UpdatePolicy.objects.update_or_create(scope=scope, defaults={
         'daemon': daemon, 'settings': settings, 'revision': revision})
+    channels = DaemonUpdateState.objects.exclude(error='unsupported_peer')
+    if daemon:
+        channels = channels.filter(daemon=daemon)
+    channels.update(next_poll=None)
     audit(actor, 'updates.policy', f'{scope} revision {revision}')
 
 
@@ -168,8 +172,8 @@ def edit(request, daemon_id=None):
             return redirect('daemons')
     return render(request, 'control/form.html', {'form': form, 'cancel_url': reverse('daemons'),
         'title': f'Update policy: {node.name}' if node else 'Fleet update defaults',
-        'subtitle': 'Schedule only. Remote policy delivery, installation and restarts are not enabled yet. '
-                    'An offline daemon cannot receive a new pause.'})
+        'subtitle': 'Compatible daemons receive this schedule automatically. Package changes restart all managed '
+                    'services and may disconnect VPN clients. An offline daemon cannot receive a new pause.'})
 
 
 def attach(nodes):

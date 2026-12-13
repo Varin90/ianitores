@@ -31,6 +31,10 @@ async def healthcheck():
 
 
 async def serve(*, preserve_channel=False):
+    from .lifecycle import CHANNEL, notify
+    managed = CHANNEL in os.environ
+    if managed:
+        os.set_inheritable(int(os.environ[CHANNEL]), False)
     isolated = Path('/etc/ianitores-isolated').exists()
     if isolated:
         from .isolation import NET_ADMIN, verify
@@ -69,9 +73,11 @@ async def serve(*, preserve_channel=False):
                             keepalive_timeout=10, max_line_size=4096, max_field_size=4096)
         health = web.AppRunner(health_application(supervisor), access_log=None)
         stopped = asyncio.Event()
+        supervisor.replace = asyncio.Event() if managed else None
         for sig in (signal.SIGTERM, signal.SIGINT):
             asyncio.get_running_loop().add_signal_handler(sig, stopped.set)
         waiter = None
+        replacement = None
         credential_task = None
         confirmation = asyncio.create_task(confirm(owner, boot))
         try:
@@ -92,8 +98,15 @@ async def serve(*, preserve_channel=False):
             credential_task = asyncio.create_task(credentials.run())
             supervisor.task = asyncio.create_task(supervisor.run())
             waiter = asyncio.create_task(stopped.wait())
+            tasks = [waiter, supervisor.task, credential_task]
+            if managed:
+                replacement = asyncio.create_task(supervisor.replace.wait())
+                tasks.append(replacement)
+                notify(b'ready')
             logging.info("daemon ready api_version=2")
-            await asyncio.wait((waiter, supervisor.task, credential_task), return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            restart = bool(replacement and replacement.done() and not supervisor.task.done()
+                           and not supervisor.closing and not supervisor.revoked)
             if credential_task.done():
                 await credential_task
                 raise RuntimeError('Credential supervision stopped')
@@ -102,6 +115,9 @@ async def serve(*, preserve_channel=False):
                 raise RuntimeError("Supervisor stopped unexpectedly")
         finally:
             supervisor.maintenance_stop = True
+            supervisor.closing = True
+            if replacement:
+                replacement.cancel()
             if isolated and not preserve_channel:
                 await asyncio.to_thread(stop_refresh)
             inventory.cancel()
@@ -116,6 +132,8 @@ async def serve(*, preserve_channel=False):
             await api.cleanup()
             await health.cleanup()
             await supervisor.close()
+            sock.unlink(missing_ok=True)
+        return 'replace' if restart and not stopped.is_set() and not supervisor.revoked else 'stop'
 
 
 def main():
@@ -153,7 +171,10 @@ def main():
             from .enrollment import reset_unprovisioned
             reset_unprovisioned()
             return
-        asyncio.run(serve())
+        if asyncio.run(serve()) == 'replace':
+            from .lifecycle import notify, RESTART
+            notify(b'replace')
+            sys.exit(RESTART)
     except updates.Busy:
         logging.error('Package maintenance already in progress')
         sys.exit(1)

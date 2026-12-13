@@ -84,6 +84,10 @@ class Supervisor:
                 # Commit an explicit disable even if old routes conflict. Runtime
                 # validation then stops the VPN; retaining the formerly enabled
                 # generation on disk would restore unintended access after restart.
+        self.check_overlap(ident, config, desired)
+
+    @staticmethod
+    def check_overlap(ident, config, desired):
         for other, value in desired.items():
             if other == ident or value["desired_state"] == "deleted":
                 continue

@@ -268,6 +268,11 @@ def execute(engine, state, supervisor, grant, job, start, end):
     decision = maintenance.complete(state, job, result, finished, end, restart='restart-daemon')
     record['overrun'] = finished >= end and not job['outside_window']
     record['outcome'] = result
+    if result == 'changed':
+        record['installed_digest'] = digest(state['installed']['packages'])
+        record['authorization'] = {key: job[key] for key in ('id', 'revision', 'outside_window', 'expires')}
+        record['authorization']['start'] = start.isoformat()
+        record['authorization']['end'] = end.isoformat()
     if result in ('repair-required', 'verification-failed'):
         decision = result
     elif decision == 'changed':

@@ -79,6 +79,10 @@ def plan(state, node, at, local):
         return None, slot, start, end
     if debt and policy['restart'] == 'manual':
         return None, slot, start, end
+    restart = state.get('restart')
+    if debt and restart and restart['job'] == debt['job']:
+        # A failed or interrupted verification needs explicit operator action.
+        return None, slot, start, end
     action = debt['action'] if debt else 'install'
     job = {'id': str(uuid4()), 'revision': policy['revision'], 'action': action,
            'expires': end.isoformat(), 'outside_window': False, 'slot': slot, 'attempts': 0}

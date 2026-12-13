@@ -52,7 +52,7 @@
   {% if not daemon.revoked %}
   <details><summary>Software updates · {% if daemon.policy_pending %}Policy pending{% else %}Policy acknowledged{% endif %}</summary>
     <p>Desired revision {{ daemon.desired_update.revision }} · Acknowledged revision {% if daemon.update_policy %}{{ daemon.update_policy.acknowledged|default_if_none:"Unknown" }}{% else %}Unknown{% endif %}</p>
-    <p>{{ daemon.desired_update.mode|capfirst }} · {{ daemon.desired_update.start }} {{ daemon.desired_update.timezone }} · {{ daemon.desired_update.duration_minutes }} minutes
+    <p>{{ daemon.desired_update.mode|capfirst }} · {% if daemon.desired_update.windows %}{% for window in daemon.desired_update.windows %}{{ window.start }} ({{ window.duration_minutes }} minutes){% if not forloop.last %}, {% endif %}{% endfor %}{% else %}{{ daemon.desired_update.start }} ({{ daemon.desired_update.duration_minutes }} minutes){% endif %} {{ daemon.desired_update.timezone }}
       {% if daemon.desired_update.group %} · Coordination group {{ daemon.desired_update.group }}{% endif %}</p>
     {% if daemon.desired_update.pause %}<p>Requested pause: {{ daemon.desired_update.pause }}</p>{% endif %}
     {% if daemon.policy_pending %}<p class="pending">Unconfirmed. Offline hosts continue their last acknowledged schedule, including any previous pause setting.</p>{% endif %}

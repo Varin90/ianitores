@@ -31,7 +31,8 @@ def initial():
             'active_job': None, 'installed': None, 'manifest': None, 'manifest_digest': None,
             'restart_debt': None, 'before_boot': None, 'after_boot': None,
             'last_result': None, 'history': [], 'stale': True, 'schedule': schedule(),
-            'transaction': None, 'repair_required': False}
+            'transaction': None, 'repair_required': False, 'restart': None,
+            'receipts': {}, 'grant': None}
 
 
 def private(path, directory=False):
@@ -55,7 +56,7 @@ class UpdateStore:
                        owner['client_id'], owner.get('state_token') or owner['token'], self.generation])
 
     @contextmanager
-    def locked(self):
+    def locked(self, *, read_only=False):
         # Lock independently of the replaceable journal inode, including first use.
         private(self.root, True)
         private(self.root / 'identity.json')
@@ -65,12 +66,16 @@ class UpdateStore:
         try:
             private(self.root / 'updates.lock')
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                # Atomic rename permits progress reads during a long transaction.
+                if not read_only:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise Busy from None
             if os.path.lexists(self.root / 'revoked.json'):
                 raise ValueError('Revoked registration')
             if not os.path.lexists(self.directory):
+                if read_only:
+                    raise Busy
                 if os.path.lexists(self.marker):
                     raise ValueError('Missing update journal')
                 self.directory.mkdir(mode=0o700)
@@ -87,7 +92,7 @@ class UpdateStore:
                 raise ValueError('Oversized update journal')
             record = strict_json(raw)
             checksum = record.pop('checksum')
-            if (set(record) != {'version', 'binding', 'state'} or record['version'] not in (1, 2, 3)
+            if (set(record) != {'version', 'binding', 'state'} or record['version'] not in (1, 2, 3, 4, 5)
                     or record['binding'] != self.binding or digest(record) != checksum):
                 raise ValueError('Invalid update journal')
             if record['version'] == 1:
@@ -99,6 +104,10 @@ class UpdateStore:
                 if {'transaction', 'repair_required'} & record['state'].keys():
                     raise ValueError('Unexpected transaction state')
                 record['state'].update(transaction=None, repair_required=False)
+            if record['version'] < 4:
+                record['state']['restart'] = None
+            if record['version'] < 5:
+                record['state'].update(receipts={}, grant=None)
             self.validate(record['state'])
             yield record['state']
         finally:
@@ -133,7 +142,7 @@ class UpdateStore:
         if os.path.lexists(self.root / 'revoked.json'):
             raise ValueError('Revoked registration')
         self.validate(state)
-        record = {'version': 3, 'binding': self.binding, 'state': state}
+        record = {'version': 5, 'binding': self.binding, 'state': state}
         data = canonical({**record, 'checksum': digest(record)})
         if len(data) > MAX_RECORD:
             raise ValueError('Oversized update journal')

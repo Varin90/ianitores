@@ -162,6 +162,8 @@ class UpdateEngine:
     def __init__(self, root, owner, generation):
         self.store = UpdateStore(root, owner, generation)
         self.node = owner['daemon_id']
+        self.enrollment = owner['enrollment_id']
+        self.wake = asyncio.Event()
         self.local = maintenance.ceiling()
         self.clock = maintenance.Clock()
         self.admission_lock = threading.Lock()
@@ -182,18 +184,20 @@ class UpdateEngine:
             except (OSError, ValueError):
                 return
 
-    def accept_policy(self, policy):
+    def accept_policy(self, policy, *, cursor=None):
         validate(policy)
         with self.store.locked() as state:
             revision = state['policy']['revision']
             if policy['revision'] < revision or (policy['revision'] == revision and policy != state['policy']):
                 raise ValueError('Stale or conflicting policy')
             if policy['revision'] > revision:
+                if cursor is not None and cursor != state['sequence']:
+                    raise ValueError('History changed')
                 if state['active_job']:
                     raise Busy
                 if state['schedule']['pending']:
                     self._resolve(state, 'superseded')
-                state.update(policy=policy, policy_hash=digest(policy), pause=policy['pause'],
+                state.update(policy=policy, policy_hash=digest(policy), pause=policy['pause'], grant=None,
                              next_check=None, next_install=None)
                 state['schedule'].update(retries=0, slot_retry=None, last_decision=None)
                 self.store.commit(state)
@@ -244,6 +248,7 @@ class UpdateEngine:
                     'window_local': start.astimezone(ZoneInfo(policy['timezone'])).isoformat(),
                     'pending': state['schedule']['pending'], 'decision': state['schedule']['last_decision'],
                     'restart_debt': state['restart_debt'],
+                    'restart': state['restart'],
                     'manifest_digest': state['manifest_digest'] if not stale else None,
                     'last_result': state['last_result'], 'history': self.store.events(state, cursor)}
 
@@ -359,6 +364,8 @@ class UpdateEngine:
                     schedule['last_decision'] = 'checking'
                 elif reason:
                     schedule['last_decision'] = reason
+                elif job['action'] == 'restart-daemon' and getattr(supervisor, 'replace', None) is not None:
+                    schedule['last_decision'] = 'restart-pending' if state['restart_debt'] else 'no-restart-due'
                 elif job['action'] == 'install' and installation.available() and not due:
                     with self.admission_lock:
                         self.preparing, self.cancelled = job['id'], False
@@ -369,7 +376,7 @@ class UpdateEngine:
                             self.preparing = None
                     return
                 else:
-                    # Check-only deployments and restart actions have no executor.
+                    # Check-only or legacy deployments have no lifecycle executor.
                     try:
                         with package_locks():
                             schedule['last_decision'] = 'executor_unavailable'
@@ -401,17 +408,35 @@ async def startup(supervisor, owner):
         supervisor.updates = UpdateEngine(supervisor.store.path.parent, owner, supervisor.generation)
         engine = supervisor.updates
         if engine.local == 'off':
+            with engine.store.locked():
+                pass  # Initialize the bound checkpoint for disabled capability reports.
             return
         first = True
         while not supervisor.revoked and not supervisor.closing:
+            engine.wake.clear()
             try:
                 if first:
-                    await asyncio.to_thread(engine.scan, boot_id=supervisor.boot_id, refresh=True)
+                    with engine.store.locked() as state:
+                        resuming = (state['restart'] or {}).get('phase') == 'restarting'
+                    await asyncio.to_thread(engine.scan, boot_id=supervisor.boot_id, refresh=not resuming)
+                    if getattr(supervisor, 'replace', None) is not None:
+                        from .restart import verify
+                        await verify(engine, supervisor)
                     first = False
-                await asyncio.to_thread(engine.tick, supervisor)
+                with engine.store.locked(read_only=True) as state:
+                    grant = state['grant']
+                await asyncio.to_thread(engine.tick, supervisor, grant)
+                if getattr(supervisor, 'replace', None) is not None:
+                    from .restart import prepare
+                    if await prepare(engine, supervisor, grant):
+                        supervisor.replace.set()
+                        return
             except Busy:
                 pass
-            await asyncio.sleep(30)
+            try:
+                await asyncio.wait_for(engine.wake.wait(), 30)
+            except TimeoutError:
+                pass
     except Exception:
         # Do not let a damaged optional journal disable VPN restoration.
         logging.error('Local package inventory unavailable; check update journal')

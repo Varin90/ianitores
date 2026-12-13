@@ -61,6 +61,17 @@ def verify(mask):
         raise PermissionError('Unexpected process capabilities')
 
 
+def current_runtime():
+    """Run before Landlock hides procfs from workers."""
+    if not Path('/proc/self/exe').samefile('/usr/bin/python3'):
+        raise PermissionError('Unexpected Python executable')
+    for line in Path('/proc/self/maps').read_text().splitlines():
+        fields = line.split(maxsplit=5)
+        if len(fields) == 6 and 'x' in fields[1] and fields[5].startswith('/'):
+            if fields[5].endswith(' (deleted)') or os.stat(fields[5]).st_ino != int(fields[4]):
+                raise PermissionError('Stale executable mapping')
+
+
 def restrict(mask):
     # PR_CAPBSET_DROP requires SETPCAP until the final capset. Empty
     # inheritable and ambient sets also prevent an exec from restoring bits.

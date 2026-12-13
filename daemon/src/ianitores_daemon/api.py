@@ -148,6 +148,8 @@ def application(supervisor):
         return web.json_response(manager.token_report())
     app.router.add_get('/v2/token', token)
     app.router.add_put('/v2/token', token)
+    from .update_api import routes
+    routes(app, supervisor, pending)
     return app
 
 

@@ -61,6 +61,8 @@ def monitor(on_loss):
 
 def worker(fd, parent, transaction=False):
     iso.verify(iso.PACKAGE)
+    if Path('/usr/local/ianitores-lifecycle').is_file():
+        iso.current_runtime()
     if not transaction:
         iso.checked(iso.libc.prctl(1, signal.SIGTERM, 0, 0, 0))  # PR_SET_PDEATHSIG
     iso.checked(iso.libc.prctl(4, 0, 0, 0, 0))  # PR_SET_DUMPABLE
@@ -79,7 +81,9 @@ def worker(fd, parent, transaction=False):
         from .transactions import serve
     else:
         tmp = Path(iso.SCRATCH) / 'tmp'
-        tmp.mkdir()
+        tmp.mkdir(exist_ok=True)
+        if tmp.is_symlink() or tmp.stat().st_uid != 0:
+            raise PermissionError('Unsafe temporary directory')
         tmp.chmod(0o1777)
         from .package_channel import serve
     serve(sock, parent, os.environ['IANITORES_UPDATE_CEILING'])

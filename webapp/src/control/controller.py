@@ -80,7 +80,9 @@ class Transport:
             context.load_cert_chain(settings.DAEMON_CERT, settings.DAEMON_KEY)
         self.context = context
 
-    def request(self, path, body=None):
+    def request(self, path, body=None, *, timeout=5):
+        limited = path.startswith('/v2/updates')
+        deadline = time.monotonic() + timeout
         if not self.allow_revoked and Daemon.objects.filter(pk=self.daemon.pk, revoked=True).exists():
             raise ValueError('Daemon revoked')
         # Connect only to an address validated in this resolution. Preserve the
@@ -98,7 +100,7 @@ class Transport:
         transport = self
         class PinnedHTTPS(http.client.HTTPSConnection):
             def connect(self):
-                raw = socket.create_connection((address, port), timeout=5)
+                raw = socket.create_connection((address, port), timeout=timeout)
                 try:
                     self.sock = context.wrap_socket(raw, server_hostname=hostname)
                     transport.peer_fingerprint = hashlib.sha256(self.sock.getpeercert(binary_form=True)).hexdigest()
@@ -107,23 +109,47 @@ class Transport:
                 except BaseException:
                     raw.close()
                     raise
-        connection = PinnedHTTPS(hostname, port, timeout=5, context=context)
+        connection = PinnedHTTPS(hostname, port, timeout=timeout, context=context)
+        timer = None
         try:
+            if limited:
+                # Socket read timeouts alone reset on each chunk. Bound even
+                # a peer that trickles headers or a partial response body.
+                connection.connect()
+                peer = connection.sock
+                def interrupt():
+                    try:
+                        peer.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                timer = threading.Timer(max(0, deadline - time.monotonic()), interrupt)
+                timer.start()
             connection.request('PUT' if body is not None else 'GET', path,
                 body=json.dumps(body).encode() if body is not None else None,
                 headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + self.token})
             response = connection.getresponse()
+            if limited and response.status == 404:
+                raise NotImplementedError
             raw = response.read(256 * 1024 + 1)
             if len(raw) > 256 * 1024:
                 raise ValueError("Oversized daemon response")
             if response.status not in (200, 202):
+                if limited:
+                    raise ValueError('Update request rejected')
                 if response.status in (409, 422, 503):
                     detail = json.loads(raw)
                     ident = detail.get('instance_id')
                     raise DeliveryError(detail.get('code'), str(uuid.UUID(ident)) if ident else None)
                 raise ValueError('Daemon request rejected')
+            if limited:
+                from .update_wire import decode
+                if time.monotonic() > deadline:
+                    raise TimeoutError
+                return decode(raw)
             return json.loads(raw)
         finally:
+            if timer:
+                timer.cancel()
             connection.close()
 
 
@@ -204,6 +230,7 @@ def tick(transport):
     sent = snapshot(transport.request("/v2/status"), daemon)
     report = transport.request("/v2/snapshot", sent)
     observe(report, sent, daemon)
+    return report
 
 
 def sync(daemon_id):
@@ -225,7 +252,10 @@ def sync(daemon_id):
             from .credential_delivery import sync_daemon
             sync_daemon(daemon.pk)
             daemon.refresh_from_db()
-            tick(Transport(daemon))
+            peer = Transport(daemon)
+            report = tick(peer)
+            if report:
+                return report, peer.last_address
     except Exception as error:
         # Never log network/crypto exception bodies or peer-provided text.
         unavailable(error, Daemon.objects.get(pk=daemon_id))
@@ -239,14 +269,24 @@ def run():
         signal.signal(sig, lambda *_: stopped.set())
     # One supervised controller, bounded parallel I/O, at most one task per node.
     # Poll finished futures without waiting on a failing node's network timeout.
-    pending, attempted = {}, {}
+    pending, attempted, maintenance = {}, {}, {}
+    from .update_sync import worker as update_worker, contact_lost
     # Separate slots prevent accumulated unreachable revoked hosts from starving
     # active delivery. Revocation retries rotate fairly and have no work queue.
     from .credential_scheduler import worker as renewals, POLL_INTERVAL
     renewal_task, last_check = None, float('-inf')
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool, concurrent.futures.ThreadPoolExecutor(max_workers=2) as revocations, concurrent.futures.ThreadPoolExecutor(max_workers=1) as lifecycle:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool, concurrent.futures.ThreadPoolExecutor(max_workers=2) as revocations, concurrent.futures.ThreadPoolExecutor(max_workers=1) as lifecycle, concurrent.futures.ThreadPoolExecutor(max_workers=3) as updates:
         while not stopped.is_set():
             close_old_connections()
+            maintenance = {k: v for k, v in maintenance.items() if not v.done()}
+            for key, (future, revoked) in pending.items():
+                if revoked or not future.done() or future.exception() or key in maintenance:
+                    continue
+                result = future.result()
+                if result:
+                    maintenance[key] = updates.submit(update_worker, key, *result)
+                else:
+                    maintenance[key] = updates.submit(contact_lost, key)
             pending = {key: value for key, value in pending.items() if not value[0].done()}
             if time.monotonic() - last_check >= POLL_INTERVAL and (renewal_task is None or renewal_task.done()):
                 renewal_task, last_check = lifecycle.submit(renewals), time.monotonic()

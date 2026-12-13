@@ -59,4 +59,8 @@ RUN touch /usr/local/ianitores-install \
     && ln -s /usr/bin/python3 /usr/local/bin/ianitores-bootstrap
 ENV IANITORES_UPDATE_CEILING=check
 
+FROM spot-install AS spot-lifecycle
+RUN touch /usr/local/ianitores-lifecycle
+ENTRYPOINT ["/usr/local/bin/ianitores-bootstrap", "-P", "-m", "ianitores_daemon.lifecycle"]
+
 FROM daemon-base AS production
