@@ -49,10 +49,26 @@ def summary(supervisor, engine, state):
                          'before', 'after', 'updated_at', 'launch', 'new_launch')} if restart else None)
 
 
-def events(engine, state, cursor):
+def inventory(state):
+    rows = (state['manifest'] or state['installed'] or {}).get('packages', [])
+    details = []
+    remaining = 96000
+    for package in sorted(rows, key=lambda p: (not p.get('security_version'), p.get('status') == 'current')):
+        item = {key: package.get(key) for key in
+                ('name', 'architecture', 'installed', 'candidate', 'origin', 'security_version', 'status')}
+        size = len(canonical(item)) + 1
+        if size > remaining or len(details) >= 512:
+            break
+        details.append(item)
+        remaining -= size
+    return {'total': len(rows), 'rows': details}
+
+
+def events(engine, state, cursor, detailed=False):
     page = engine.store.events(state, cursor, limit=8)
+    extra = ('revision', 'slot', 'attempt') if detailed else ()
     page['events'] = [{k: e[k] for k in ('id', 'job', 'request', 'sequence', 'action', 'started_at',
-                      'finished_at', 'result', 'before', 'after', 'plan_digest', 'committed', 'outcome')
+                      'finished_at', 'result', 'before', 'after', 'plan_digest', 'committed', 'outcome', *extra)
                       if k in e} for e in page['events']]
     return page
 
@@ -114,11 +130,15 @@ def routes(app, supervisor, pending):
         owner = binding(supervisor, engine)
         try:
             if request.method == 'GET':
+                detailed = request.headers.get('X-Spot-Details') == '1'
                 def read():
                     with engine.store.locked(read_only=True) as state:
                         if request.path.endswith('/events'):
-                            return events(engine, state, cursor)
-                        return summary(supervisor, engine, state)
+                            return events(engine, state, cursor, detailed)
+                        data = summary(supervisor, engine, state)
+                        if detailed:
+                            data['inventory'] = inventory(state)
+                        return data
                 cursor = 0
                 if request.path.endswith('/events'):
                     if (list(request.query) != ['cursor'] or not re.fullmatch('[0-9]{1,16}', request.query['cursor'])):

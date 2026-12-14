@@ -1,0 +1,118 @@
+{% extends 'control/base.html' %}{% load static %}
+{% block title %}Software updates{% endblock %}
+{% block content %}
+<script src="{% static 'editor.js' %}?v=2" defer></script>
+<script src="{% static 'update-windows.js' %}" defer></script>
+<link rel="stylesheet" href="{% static 'updates.css' %}">
+<header class="page-heading">
+  <div><h1>{% if node %}Software updates · {{ node.name }}{% else %}Fleet update defaults{% endif %}</h1>
+    <p class="muted">Ubuntu packages inside the daemon container. Host software and Ianitores releases are managed separately.</p>
+  </div>
+  {% if node %}<div class="actions">
+    <a class="button" href="{% url 'daemon-updates' node.pk %}">Refresh status</a>
+    <a href="{% url 'activity' %}?action=updates.&amp;resource={{ node.pk }}">Activity</a>
+    <a href="{% url 'fleet-updates' %}">Fleet defaults</a>
+  </div>{% endif %}
+</header>
+<p class="notice">Package changes restart all managed services and may disconnect VPN clients. Allow time for clients to reconnect.
+  In an amd64 trial traffic returned in about 17 seconds; actual downtime varies. Offline hosts keep their last acknowledged schedule.</p>
+{% if node %}
+<section class="panel lifecycle">
+  <h2>{{ node.software.label }}</h2>
+  <div class="lifecycle-grid">
+    <div>Desired policy<strong>{{ current.mode|capfirst }} · revision {{ current.revision }}</strong>
+      <small>{% if node.update_policy.settings %}Host override{% else %}Fleet defaults{% endif %} · Acknowledged {% if node.update_policy %}{{ node.update_policy.acknowledged|default_if_none:"Unknown" }}{% else %}Unknown{% endif %}</small>
+      <small>Local limit: {{ data.ceiling|default:"Unknown" }}</small></div>
+    <div>Last update contact<strong>{{ row.heartbeat|date:"d M Y H:i:s T"|default:"Never" }}</strong>
+      <small>VPN contact: {{ node.last_contact|date:"d M Y H:i:s T"|default:"Never" }}</small></div>
+    <div>Last successful check<strong>{{ node.software.checked|date:"d M Y H:i:s T"|default:"Never reported" }}</strong>
+      <small>Last change: {{ row.last_install|date:"d M Y H:i:s T"|default:"Not reported" }}</small></div>
+    <div>Reported window<strong>{{ node.window_local|default:"Unconfirmed" }}</strong>
+      {% if node.window_local %}<small>{{ data.start }} – {{ data.end }} UTC</small>{% endif %}</div>
+    <div>Available updates
+      {% if node.software.fresh %}<strong>{{ data.coverage.security|default:0 }} security · {{ data.coverage.stable|default:0 }} other stable</strong>
+      <small>{{ data.eligible }} eligible · {{ data.blocked }} blocked · {{ data.coverage.held|default:0 }} held · {{ data.coverage.phased|default:0 }} phased</small>
+      {% else %}<strong class="status-unknown">Unknown</strong><small>Current inventory unavailable</small>{% endif %}</div>
+    <div>Service recovery<strong>{{ data.restart.phase|default:"No evidence" }}</strong>
+      {% if data.debt %}<small>Installed changes may not be running. Full restart required.</small>
+      {% elif row.confirmed %}<small>Controller verification recorded for {{ row.confirmed }}</small>{% endif %}</div>
+  </div>
+  {% if row.gap %}<p class="pending">The daemon no longer holds some earlier events. History is incomplete.</p>{% endif %}
+  <details><summary>Diagnostics and verification</summary>
+    <p>Boot <code>{{ row.summary.owner.boot|default:"Unknown" }}</code> · Cursor {{ row.cursor|default:0 }} · Decision {{ data.decision|default:"Unknown" }}</p>
+    <p>Transaction {{ data.transaction.phase|default:"None" }} · Grant {{ data.grant|default:"None" }} · Pending {% firstof data.pending.action row.command.payload.action "None" %}</p>
+    {% if data.restart %}<p>Previous boot {{ data.restart.boot }} → {{ data.restart.new_boot|default:"Awaiting replacement" }} · {{ data.restart.updated_at }}</p>{% endif %}
+    {% if data.repair %}<p>Package repair requires local operator recovery. Automatic installation is locked.</p>{% endif %}
+  </details>
+  <details><summary>Package inventory · {{ row.inventory.rows|length }} of {{ row.inventory.total|default:0 }}</summary>
+    <p>Security candidates appear first. This bounded snapshot may be incomplete.
+      Installed versions describe files on disk. Running processes may still use earlier versions until restart verification.</p>
+    {% if not node.software.fresh %}<p class="pending">Historical data only. Candidate versions are unconfirmed.</p>{% endif %}
+    <div class="table-scroll update-inventory" tabindex="0" role="region" aria-label="Package inventory table"><table>
+      <thead><tr><th>Package</th><th>Installed</th><th>Candidate</th><th>Security</th><th>Origin</th><th>Status</th></tr></thead>
+      <tbody>{% for package in row.inventory.rows %}<tr>
+        <td>{{ package.name }}:{{ package.architecture }}</td><td>{{ package.installed }}</td>
+        <td>{{ package.candidate|default:"—" }}</td><td>{{ package.security_version|default:"—" }}</td>
+        <td>{{ package.origin|default:"Unknown" }}</td><td>{{ package.status|default:"Unknown" }}</td>
+      </tr>{% empty %}<tr><td colspan="6">No package details reported.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </details>
+  <details><summary>Recent maintenance · up to 50 jobs</summary>
+    {% for job in jobs %}<details>
+      <summary>{{ job.created|date:"d M Y H:i T" }} · {{ job.action }} · {{ job.stage }}</summary>
+      <p>{{ job.actor|default:job.source }} · {{ job.job }} · Attempts {{ job.attempts }} · Revision {{ job.revision|default_if_none:"Unknown" }}</p>
+      {% for event in job.history.all %}<p>#{{ event.sequence }} · {{ event.detail.finished_at }} · {{ event.detail.result }}
+        {% if event.detail.after.digest %} · {{ event.detail.after.count }} package records summarized by digest{% endif %}</p>{% endfor %}
+      {% if job.evidence %}<p>Restart: {{ job.evidence.phase }} · Controller confirmation {{ job.confirmed_at|date:"d M Y H:i:s T"|default:"Not recorded" }}</p>{% endif %}
+      {% for change in job.changes.all %}<p>{{ change.name }}:{{ change.architecture }} · {{ change.before|default:"—" }} → {{ change.after|default:"—" }}</p>{% endfor %}
+    </details>{% empty %}<p>No jobs recorded.</p>{% endfor %}
+  </details>
+</section>
+{% if not node.revoked %}<section class="panel">
+  <h2>Maintenance actions</h2>
+  {% if node.software.ready %}
+  <form method="post" action="{% url 'update-action' node.pk %}">{% csrf_token %}
+    <input type="hidden" name="ticket" value="{{ ticket }}">
+    <button name="action" value="check">Check now</button>
+  </form>
+  {% else %}<p>Manual jobs require recent contact, policy acknowledgement and an idle daemon.</p>{% endif %}
+  {% if mutable and data.debt or mutable and node.software.fresh and data.eligible %}
+  <form method="post" action="{% url 'update-action' node.pk %}">{% csrf_token %}
+    <input type="hidden" name="ticket" value="{{ ticket }}">
+    <p><label><input type="checkbox" name="outside" value="yes"> Permit work outside the maintenance window</label></p>
+    <p><label><input required type="checkbox" name="confirm" value="yes"> I confirm the full service restart and possible VPN interruption.</label></p>
+    {% if data.debt %}<button name="action" value="restart-daemon">Recover outstanding restart</button>
+    {% else %}<button name="action" value="install">Update now</button>{% endif %}
+  </form>
+  {% endif %}
+  <form method="post" action="{% url 'update-action' node.pk %}">{% csrf_token %}
+    <input type="hidden" name="ticket" value="{{ ticket }}">
+    <p><label><input required type="checkbox" name="confirm" value="yes"> Confirm a host override for installations and restarts. This takes effect after delivery.</label></p>
+    {% if paused %}<button name="action" value="resume">Resume</button>{% else %}<button name="action" value="pause">Pause</button>{% endif %}
+  </form>
+</section>{% endif %}
+{% endif %}
+{% if not node.revoked %}
+<section class="panel form-panel">
+  <h2>Update schedule</h2>
+  <form method="post" class="editor">{% csrf_token %}
+    {% include 'control/editor_errors.html' %}
+    {{ window_baseline|json_script:"window-original" }}
+    {{ form.expected }}
+    <div class="field-grid">{% for field in settings_fields %}{% include 'control/editor_field.html' %}{% endfor %}</div>
+    <h3>Local maintenance windows</h3>
+    <p>Choose one or more days for each start time. Mark Delete to remove a window when saving. Keep at least one window.</p>
+    {{ windows.management_form }}{{ windows.non_form_errors }}
+    <div data-windows>{% for entry in windows %}{% include 'control/update_window.html' %}{% endfor %}</div>
+    <template id="window-template">{% include 'control/update_window.html' with entry=windows.empty_form %}</template>
+    <button type="button" data-add-window>Add window</button>
+    <p><label><input type="checkbox" required name="confirm" value="yes"> Confirm this policy. Every package change restarts all managed services and may interrupt VPN traffic.</label></p>
+    <div class="actions editor-actions">
+      <button class="primary" type="submit">Save changes</button>
+      <a class="button" data-discard href="{% url 'daemons' %}">Cancel</a>
+      <span class="muted small" data-unsaved hidden>Unsaved changes</span>
+    </div>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

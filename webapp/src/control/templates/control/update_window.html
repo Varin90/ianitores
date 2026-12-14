@@ -1,0 +1,11 @@
+<fieldset class="editor-section" data-window>
+  <legend>Maintenance window</legend>
+  {{ entry.non_field_errors }}
+  <div class="field-grid">
+    {% for field in entry.visible_fields %}
+      {% if field.name == 'weekdays' %}
+      <fieldset class="editor-field"><legend>Start days</legend>{{ field }}{{ field.errors }}</fieldset>
+      {% else %}{% include 'control/editor_field.html' %}{% endif %}
+    {% endfor %}
+  </div>
+</fieldset>

@@ -126,7 +126,8 @@ class Transport:
                 timer.start()
             connection.request('PUT' if body is not None else 'GET', path,
                 body=json.dumps(body).encode() if body is not None else None,
-                headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + self.token})
+                headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + self.token,
+                         **({'X-Spot-Details': '1'} if limited and body is None else {})})
             response = connection.getresponse()
             if limited and response.status == 404:
                 raise NotImplementedError

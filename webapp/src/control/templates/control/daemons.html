@@ -50,6 +50,7 @@
     <div class="resource-tags">{% for item in daemon.assigned %}<a href="{% url 'instance' item.pk %}#detail">{{ item.name }}</a>{% empty %}No assigned instances.{% endfor %}</div>
   </details>
   {% if not daemon.revoked %}
+  <p><a href="{% url 'daemon-updates' daemon.pk %}">Software updates →</a> · {{ daemon.software.label }}</p>
   <details><summary>Software updates · {% if daemon.policy_pending %}Policy pending{% else %}Policy acknowledged{% endif %}</summary>
     <p>Desired revision {{ daemon.desired_update.revision }} · Acknowledged revision {% if daemon.update_policy %}{{ daemon.update_policy.acknowledged|default_if_none:"Unknown" }}{% else %}Unknown{% endif %}</p>
     <p>{{ daemon.desired_update.mode|capfirst }} · {% if daemon.desired_update.windows %}{% for window in daemon.desired_update.windows %}{{ window.start }} ({{ window.duration_minutes }} minutes){% if not forloop.last %}, {% endif %}{% endfor %}{% else %}{{ daemon.desired_update.start }} ({{ daemon.desired_update.duration_minutes }} minutes){% endif %} {{ daemon.desired_update.timezone }}
@@ -73,6 +74,7 @@ IANITORES_WEBAPP_CA_B64={{ daemon_ca }}</pre>
     <a class="button destructive" href="{% url 'daemon-action' daemon.id 'revoke' %}">Revoke</a>
   </details>
   {% else %}
+  <p><a href="{% url 'daemon-updates' daemon.pk %}">Software update history →</a></p>
   <details><summary>Replacement and recovery</summary>
     <p>Verify shutdown or external isolation before replacing this registration.</p>
     <a class="button" href="{% url 'daemon-action' daemon.id 'replace' %}">Replace / recover</a>

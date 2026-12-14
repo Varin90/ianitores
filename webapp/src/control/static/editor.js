@@ -6,11 +6,15 @@
 
   const indicator = form.querySelector('[data-unsaved]');
   const saved = JSON.parse(document.getElementById('editor-original')?.textContent || '{}');
+  const windowBaseline = JSON.parse(document.getElementById('window-original')?.textContent || '{}');
+  Object.assign(saved, windowBaseline.values);
   const fields = Array.from(form.elements).filter(field =>
     field.name && !field.disabled && !['hidden', 'submit', 'search', 'button'].includes(field.type)
     && !['remove_members', 'remove_instances'].includes(field.name));
   const value = field => field.type === 'checkbox' ? field.checked : field.value;
-  const initial = fields.map(field => saved[field.name] ?? value(field));
+  const initial = fields.map(field => saved[field.name + (field.name.endsWith('-weekdays') ? '@' + field.value : '')] ?? value(field));
+  const windowCount = form.elements.namedItem('window-TOTAL_FORMS');
+  const originalCount = windowBaseline.count === undefined ? windowCount?.value : String(windowBaseline.count);
   // Draft add/remove submits re-render hidden IDs; filtering or ticking a
   // removal candidate alone does not change the group's actual grants.
   const grantsChanged = ['members', 'instances'].some(name => {
@@ -24,7 +28,8 @@
     event.returnValue = true;
   }
   function update() {
-    const dirty = grantsChanged || fields.some((field, i) => value(field) !== initial[i]);
+    const dirty = grantsChanged || windowCount?.value !== originalCount ||
+      fields.some((field, i) => value(field) !== initial[i]);
     indicator.hidden = !dirty;
     if (dirty) window.addEventListener('beforeunload', warn);
     else window.removeEventListener('beforeunload', warn);

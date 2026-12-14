@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from . import update_policy as policy
 from . import update_wire as wire
+from . import update_services as history
 from .models import Daemon, DaemonUpdateState, UpdateGrant
 from .services import audit, lock
 from .update_wire import require, stamp
@@ -35,7 +36,8 @@ def enqueue(actor, daemon_id, action, revision, *, confirmed=False, outside_wind
     node = Daemon.objects.get(pk=daemon_id, revoked=False, provisioned=True)
     row = DaemonUpdateState.objects.get(daemon=node, generation=node.generation, enrollment=node.enrollment_id)
     at = timezone.now()
-    require(not row.command and not row.error and row.heartbeat and at - row.heartbeat < timedelta(minutes=2))
+    require(not row.command and not row.error and row.heartbeat and timedelta() <= at - row.heartbeat < timedelta(minutes=2))
+    require(not node.update_jobs.filter(stage__in=['queued', 'sent'], finished=None, expires__gt=at).exists())
     require(row.summary['owner'] == owner(node) and not node.error and node.observed_boot_id == str(node.boot_id))
     data = row.summary['data']
     effective = policy.desired(node)
@@ -53,10 +55,12 @@ def enqueue(actor, daemon_id, action, revision, *, confirmed=False, outside_wind
                 and (outside_window or stamp(data['start']) <= at < stamp(data['end'])))
     if action == 'install':
         require(plan_digest and plan_digest == data['plan'] and not data['stale'])
+        require(timedelta() <= at - stamp(data['checked']) < timedelta(minutes=effective['interval_minutes']))
         job['plan_digest'] = plan_digest
     row.command = dict(owner=owner(node), payload=job, cursor=row.cursor)
     row.next_poll = at
     row.save()
+    history.requested(node, actor, job, data)
     audit(actor, 'updates.' + action, f'{node.pk} {job["id"]} outside_window={outside_window}')
     return job['id']
 
@@ -98,15 +102,19 @@ def reconcile(node, report, binding, data, cursor, page):
         if previous and restart and previous['request'] == restart['request']:
             require(previous['job'] == restart['job'] and previous['boot'] == restart['boot']
                     and (previous['phase'] == 'restarting' or previous == restart))
+    rows = []
+    backlog = row.events if row.events and not node.update_jobs.exists() else []
     if page:
         rows = wire.page(page, cursor, data['cursor'])
         row.events = (row.events + rows)[-64:]
         row.cursor = page['cursor']
         row.gap |= page['gap']
-    row.summary = {'owner': binding, 'data': data}
+    row.inventory = data.get('inventory', {})
+    row.summary = {'owner': binding, 'data': {k: v for k, v in data.items() if k != 'inventory'}}
     if data['debt'] or data['repair'] or (data['restart'] or {}).get('new_boot') != binding['boot']:
         row.confirmed = None
     row.heartbeat = at = timezone.now()
+    previous_error = row.error
     row.error = ''
     row.next_poll = at + timedelta(seconds=5 if (row.command or data['active'] or data['pending']
                                                 or data['debt'] or row.cursor < data['cursor']) else 60)
@@ -158,6 +166,9 @@ def reconcile(node, report, binding, data, cursor, page):
                     work = ('/v2/updates/jobs/' + pending['id'], {'action': 'grant', 'grant': grant})
     if work:
         row.next_poll = at + timedelta(seconds=5)
+    if row.error and row.error != previous_error:
+        history.notice(node, 'blocked', row.error)
+    history.project(row, data, backlog + rows)
     row.save()
     return work
 
@@ -193,7 +204,10 @@ def sync(node, report, transport):
         else:
             require(reply == {'id': path.split('/')[-1], 'digest': policy.fingerprint(payload)})
             if payload['action'] != 'grant':
-                DaemonUpdateState.objects.filter(daemon=node, command__payload__id=reply['id']).update(command=None)
+                with transaction.atomic():
+                    lock()
+                    DaemonUpdateState.objects.filter(daemon=node, command__payload__id=reply['id']).update(command=None)
+                    node.update_jobs.filter(job=reply['id'], stage='queued').update(stage='sent')
 
 
 def worker(daemon_id, report, address=None):
@@ -216,6 +230,8 @@ def worker(daemon_id, report, address=None):
     except Exception as exc:
         if row:
             legacy = isinstance(exc, NotImplementedError)
+            if not row.error:
+                history.notice(node, 'unavailable', 'Unsupported peer' if legacy else 'Synchronization failed')
             DaemonUpdateState.objects.filter(pk=row.pk).update(
                 error='unsupported_peer' if legacy else 'update_sync_failed',
                 next_poll=timezone.now() + timedelta(seconds=300 if legacy else 5))

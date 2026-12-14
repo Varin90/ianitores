@@ -152,6 +152,7 @@ def candidates(local):
 def finish(state, result):
     state['sequence'] += 1
     event = {**state['active_job'], 'sequence': state['sequence'], 'result': result,
+             'revision': state['policy']['revision'], 'slot': (state['schedule']['pending'] or {}).get('slot'),
              'finished_at': now(), 'manifest_digest': state['manifest_digest'] if result == 'checked' else None}
     state['history'] = (state['history'] + [event])[-HISTORY:]
     state['last_result'] = event

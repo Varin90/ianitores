@@ -24,7 +24,10 @@ def daemon_status(daemon, now):
 def summary(admin):
     now = timezone.now()
     items, _ = present(Instance.objects.exclude(desired_state='deleted'), now=now)
-    daemons = list(Daemon.objects.filter(revoked=False).order_by('name'))
+    nodes = Daemon.objects.filter(revoked=False).order_by('name')
+    if admin:
+        nodes = nodes.select_related('spot', 'update_policy').defer('spot__inventory', 'spot__events')
+    daemons = list(nodes)
     alerts = []
     reporting = healthy = 0
     if not settings.DAEMON_DELIVERY_ENABLED:
@@ -72,6 +75,16 @@ def summary(admin):
     elif jobs.exists():
         alerts.append(('pending', 'Credential operation', 'Contact an administrator', None))
 
+    events = AuditEvent.objects.all()
+    if admin:
+        from .update_policy import attach
+        attach(daemons)
+        for node in daemons:
+            if node.software['alerts']:
+                alerts.append(('pending', node.name, ' · '.join(node.software['alerts']),
+                               reverse('daemon-updates', args=[node.pk])))
+    else:
+        events = events.exclude(action__startswith='updates.')
     alerts.sort(key=lambda row: {'status-error': 0, 'status-unknown': 1, 'pending': 2}[row[0]])
     if not settings.DAEMON_DELIVERY_ENABLED:
         health, style = 'Synchronization disabled', 'status-off'
@@ -85,4 +98,4 @@ def summary(admin):
             'health_style': style, 'healthy': healthy, 'reporting': reporting, 'checked': now,
             'last_observation': max((i.observed_at for i in items if i.observed_at), default=None),
             'enabled_users': VPNUser.objects.filter(enabled=True).count(),
-            'events': AuditEvent.objects.all()[:5]}
+            'events': events[:5]}

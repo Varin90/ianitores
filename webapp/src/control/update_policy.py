@@ -6,16 +6,11 @@ import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django import forms
-from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Max
-from django.shortcuts import get_object_or_404, redirect, render
-from django.urls import reverse
 from django.utils import timezone
-from django.views.decorators.http import require_http_methods
 
-from .auth import permitted
 from .models import Daemon, DaemonUpdateState, UpdateGrant, UpdatePolicy
 from .services import audit, lock
 
@@ -42,8 +37,7 @@ def desired(daemon):
 
 
 class PolicyForm(forms.Form):
-    windows = forms.JSONField(required=False, label='Multiple windows (optional JSON)',
-                              help_text='1–16 objects: id, weekdays (Monday 0–Sunday 6), start (HH:MM), duration_minutes. Overrides the single window. Select Always after changes.')
+    windows = forms.JSONField(required=False, widget=forms.HiddenInput)
     expected = forms.IntegerField(widget=forms.HiddenInput, min_value=0)
     inherit = forms.BooleanField(required=False, label='Use fleet defaults',
                                  help_text='When selected, saving removes the entire host override.')
@@ -55,8 +49,7 @@ class PolicyForm(forms.Form):
     start = forms.RegexField(r'\A(?:[01][0-9]|2[0-3]):[0-5][0-9]\Z', label='Local start (HH:MM)')
     duration_minutes = forms.IntegerField(min_value=5, max_value=1440, label='Window duration (minutes)')
     jitter_minutes = forms.IntegerField(min_value=0, max_value=60, label='Maximum stagger (minutes)')
-    restart = forms.ChoiceField(choices=[('required', 'When required'), ('always', 'Always after changes'),
-                                         ('next-window', 'Next window'), ('manual', 'Manual')])
+    restart = forms.ChoiceField(choices=[('always', 'Always after changes')], widget=forms.HiddenInput)
     group = forms.RegexField(r'\A[a-z0-9_-]{1,48}\Z', required=False, label='Coordination group',
                              help_text='Blank for autonomous operation. Grouped hosts need a live grant to start.')
     pause = forms.CharField(required=False, max_length=40, label='Pause installations and restarts',
@@ -135,6 +128,18 @@ def save(actor, daemon, form):
     lock()
     if daemon and not Daemon.objects.filter(pk=daemon.pk, revoked=False).exists():
         raise ValidationError('Registration is no longer active.')
+    affected = DaemonUpdateState.objects.filter(daemon__revoked=False)
+    if daemon:
+        affected = affected.filter(daemon=daemon)
+    else:
+        affected = affected.filter(daemon__update_policy__settings__isnull=True)
+    if affected.filter(daemon__update_jobs__stage__in=['sent', 'queued'],
+                       daemon__update_jobs__finished=None, daemon__update_jobs__expires__gt=timezone.now()).exists():
+        raise ValidationError('A maintenance request is awaiting acknowledgement.')
+    for command, summary in affected.values_list('command', 'summary'):
+        status = summary.get('data', {})
+        if command or status.get('pending') or status.get('active'):
+            raise ValidationError('Maintenance is pending. Wait for the next observation before editing.')
     current = desired(daemon)
     if not form.is_valid() or current['revision'] != form.cleaned_data['expected']:
         raise ValidationError('Policy changed. Reload before saving.')
@@ -150,42 +155,27 @@ def save(actor, daemon, form):
     if daemon:
         channels = channels.filter(daemon=daemon)
     channels.update(next_poll=None)
-    audit(actor, 'updates.policy', f'{scope} revision {revision}')
-
-
-@permitted(admin=True)
-@require_http_methods(['GET', 'POST'])
-def edit(request, daemon_id=None):
-    node = get_object_or_404(Daemon, pk=daemon_id, revoked=False) if daemon_id else None
-    policy = desired(node)
-    initial = {**policy, 'expected': policy['revision'],
-               'weekdays': ', '.join(str(d + 1) for d in policy['weekdays']),
-               'inherit': bool(node and not UpdatePolicy.objects.filter(daemon=node, settings__isnull=False).exists())}
-    form = PolicyForm(request.POST if request.method == 'POST' else None, initial=initial, fleet=node is None)
-    if request.method == 'POST' and form.is_valid():
-        try:
-            save(request.user, node, form)
-        except ValidationError as error:
-            form.add_error(None, error)
-        else:
-            messages.success(request, 'Desired policy saved. Daemons keep their last acknowledged policy until delivery.')
-            return redirect('daemons')
-    return render(request, 'control/form.html', {'form': form, 'cancel_url': reverse('daemons'),
-        'title': f'Update policy: {node.name}' if node else 'Fleet update defaults',
-        'subtitle': 'Compatible daemons receive this schedule automatically. Package changes restart all managed '
-                    'services and may disconnect VPN clients. An offline daemon cannot receive a new pause.'})
+    change = 'inherit' if settings is None else f"{settings['mode']} pause={settings['pause'] or 'off'}"
+    audit(actor, 'updates.policy', f'{scope} revision {revision} {change}')
 
 
 def attach(nodes):
+    from .update_services import describe
+    from .models import UpdateJob
+    nodes = list(nodes)
+    waiting = set(UpdateJob.objects.filter(daemon_id__in=[node.pk for node in nodes],
+        stage__in=['queued', 'sent'], finished=None, expires__gt=timezone.now()).values_list('daemon_id', flat=True))
     fleet = UpdatePolicy.objects.filter(pk='fleet').first()
     for node in nodes:
         row = getattr(node, 'update_policy', None)
         policy = effective(fleet, row)
         node.desired_update = policy
+        node.waiting_update = node.pk in waiting
         node.policy_pending = not (row and row.acknowledged == policy['revision']
                                    and row.acknowledged_hash == fingerprint(policy))
         if row and row.next_window and not node.policy_pending:
             node.window_local = row.next_window.astimezone(ZoneInfo(policy['timezone'])).isoformat()
+        node.software = describe(node)
 
 
 @transaction.atomic

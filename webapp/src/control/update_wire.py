@@ -65,7 +65,22 @@ def processes(roles):
 
 
 def summary(data):
-    require(set(data) == set('capability windows batches lifecycle ceiling revision policy_hash paused slot start end '
+    if 'inventory' in data:
+        inventory = data['inventory']
+        require(isinstance(inventory, dict) and set(inventory) == {'total', 'rows'})
+        rows = inventory['rows']
+        require(isinstance(rows, list) and len(rows) <= 512 and len(rows) <= number(inventory['total']) <= 100000)
+        for item in rows:
+            require(set(item) == set('name architecture installed candidate origin security_version status'.split()))
+            require(re.fullmatch('[a-z0-9][a-z0-9+.-]{0,127}', item['name'])
+                    and re.fullmatch('[a-z0-9-]{1,32}', item['architecture']))
+            require(item['origin'] in (None, 'Ubuntu') and item['installed'])
+            for key in ('installed', 'candidate', 'security_version'):
+                if item[key] is not None:
+                    require(re.fullmatch('[a-zA-Z0-9.+:~-]{1,256}', item[key]))
+            if item['status'] is not None:
+                token(item['status'])
+    require(set(data) - {'inventory'} == set('capability windows batches lifecycle ceiling revision policy_hash paused slot start end '
                              'cursor stale checked coverage plan eligible blocked pending grant decision active repair '
                              'transaction installed_at debt restart'.split()))
     require(data['capability'] == 'spot_updates_v1' and data['windows'] is True)
@@ -156,12 +171,21 @@ def page(data, cursor, high):
     rows = data['events']
     require(isinstance(rows, list) and 1 <= len(rows) <= 8)
     required = {'id', 'action', 'sequence', 'started_at', 'finished_at', 'result'}
-    allowed = required | {'job', 'request', 'before', 'after', 'plan_digest', 'committed', 'outcome'}
+    allowed = required | {'job', 'request', 'before', 'after', 'plan_digest', 'committed', 'outcome', 'revision', 'slot', 'attempt'}
     for index, event in enumerate(rows):
         require(required <= set(event) <= allowed)
+        if 'revision' in event:
+            number(event['revision'])
+        if event.get('slot') is not None:
+            require(re.fullmatch('[a-z0-9:_-]{1,80}', event['slot']))
         seq = number(event['sequence'])
         require(cursor < seq <= high and (seq == cursor + 1 or index == 0 and data['gap']))
         cursor = seq
+        if 'attempt' in event:
+            if event['action'] == 'restart-daemon':
+                require(number(event['attempt']) > 0)
+            else:
+                uid(event['attempt'])
         for key in ('id', 'job', 'request'):
             if key in event:
                 uid(event[key])

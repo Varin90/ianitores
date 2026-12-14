@@ -281,7 +281,8 @@ def execute(engine, state, supervisor, grant, job, start, end):
     record['phase'] = decision
     record['transitions'].append([decision, now()])
     state['active_job'].update(before=record['before'], after=record['after'],
-                               plan_digest=record['digest'], committed=record['commit'], outcome=result)
+                               plan_digest=record['digest'], committed=record['commit'], outcome=result,
+                               attempt=record['attempt'])
     if len(canonical(state['active_job'])) > 12288:
         # Bound each of the 64 history entries. The latest transaction keeps
         # full version evidence even when its historical summary is compact.

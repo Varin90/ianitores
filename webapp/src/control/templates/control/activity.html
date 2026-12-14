@@ -3,6 +3,7 @@
 <div>
 <h1>Activity</h1>
 <p class="muted">Administrative actions and configuration changes, without private file contents.</p>
+{% if request.user.is_superuser %}<a href="{% url 'activity' %}?action=updates.">Software update activity</a>{% endif %}
 </div>
 </div>
 <section class="panel">

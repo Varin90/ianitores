@@ -65,6 +65,9 @@ class DaemonUpdateState(models.Model):
     generation = models.PositiveIntegerField()
     cursor = models.PositiveBigIntegerField(default=0)
     summary = models.JSONField(default=dict)
+    inventory = models.JSONField(default=dict)
+    last_check_result = models.CharField(max_length=48, blank=True)
+    last_install = models.DateTimeField(null=True)
     events = models.JSONField(default=list)
     gap = models.BooleanField(default=False)
     command = models.JSONField(null=True)
@@ -72,6 +75,51 @@ class DaemonUpdateState(models.Model):
     heartbeat = models.DateTimeField(null=True)
     next_poll = models.DateTimeField(null=True)
     error = models.CharField(max_length=40, blank=True)
+
+
+class UpdateJob(models.Model):
+    daemon = models.ForeignKey(Daemon, on_delete=models.PROTECT, related_name='update_jobs')
+    job = models.UUIDField()
+    source = models.CharField(max_length=16)
+    actor = models.CharField(max_length=150, blank=True)
+    action = models.CharField(max_length=48)
+    revision = models.PositiveBigIntegerField(null=True)
+    digest = models.CharField(max_length=64, blank=True)
+    window = models.CharField(max_length=80, blank=True)
+    expires = models.DateTimeField(null=True)
+    stage = models.CharField(max_length=48)
+    attempts = models.PositiveIntegerField(default=0)
+    attempt = models.UUIDField(null=True)
+    created = models.DateTimeField(auto_now_add=True)
+    started = models.DateTimeField(null=True)
+    finished = models.DateTimeField(null=True)
+    evidence = models.JSONField(default=dict)
+    confirmed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        unique_together = [('daemon', 'job')]
+        indexes = [models.Index(fields=['daemon', '-created'], name='spot_job_recent')]
+
+
+class UpdateEvent(models.Model):
+    daemon = models.ForeignKey(Daemon, on_delete=models.PROTECT)
+    sequence = models.PositiveBigIntegerField()
+    job = models.ForeignKey(UpdateJob, on_delete=models.CASCADE, related_name='history')
+    detail = models.JSONField()
+
+    class Meta:
+        unique_together = [('daemon', 'sequence')]
+
+
+class UpdatePackageChange(models.Model):
+    job = models.ForeignKey(UpdateJob, on_delete=models.CASCADE, related_name='changes')
+    name = models.CharField(max_length=128)
+    architecture = models.CharField(max_length=32)
+    before = models.CharField(max_length=256, null=True)
+    after = models.CharField(max_length=256, null=True)
+
+    class Meta:
+        unique_together = [('job', 'name', 'architecture')]
 
 
 class UpdateGrant(models.Model):

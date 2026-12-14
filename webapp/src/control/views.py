@@ -123,7 +123,8 @@ def instances(request, instance_id=None):
                   "devices": devices, "applied_revocations": applied,
                   **options, "tabs": INSTANCE_TABS, "options": QueryDict(urlencode(options)), "grants": grants,
                   "config_text": config, "device_form": DeviceForm(),
-                  "events": AuditEvent.objects.all()[:4]})
+                  "events": (AuditEvent.objects.all() if request.user.is_superuser else
+                             AuditEvent.objects.exclude(action__startswith='updates.'))[:4]})
 
 
 @permitted()
@@ -423,6 +424,8 @@ def activity(request):
     options = QueryDict(mutable=True)
     if form.is_valid():
         events = AuditEvent.objects.all()
+        if not request.user.is_superuser:
+            events = events.exclude(action__startswith='updates.')
         for key, lookup in (('actor', 'actor_name__icontains'), ('resource', 'target__icontains'),
                             ('action', 'action__icontains'), ('date', 'created_at__date')):
             value = form.cleaned_data[key]
@@ -473,7 +476,7 @@ def daemons(request):
     assigned = Instance.objects.exclude(desired_state='deleted').only(
         'name', 'daemon_id', 'revision', 'applied_revision', 'observed_at')
     from .update_policy import attach
-    nodes = Daemon.objects.select_related('update_policy').order_by('name').prefetch_related(
+    nodes = Daemon.objects.select_related('update_policy', 'spot').defer('spot__inventory', 'spot__events').order_by('name').prefetch_related(
         Prefetch('instances', queryset=assigned, to_attr='assigned'))
     attach(nodes)
     identities = {c.owner_key: c for c in ManagedCredential.objects.filter(

@@ -19,7 +19,7 @@ NAVIGATION = (
     ('Infrastructure', (
         ('daemons', 'Daemons', 'daemon', {
             'daemon-action': 'Manage daemon', 'daemon-register': 'Register daemon',
-            'fleet-updates': 'Fleet update defaults', 'daemon-updates': 'Update policy'}),
+            'fleet-updates': 'Fleet update defaults', 'daemon-updates': 'Software updates'}),
         ('ca-management', 'CA Management', 'certificate', {
             'ca-detail': 'Authority details', 'ca-configure': 'Configure authority',
             'ca-action': 'Credential action', 'ca-job-action': 'Lifecycle action',
