@@ -82,6 +82,7 @@ class Transport:
 
     def request(self, path, body=None, *, timeout=5):
         limited = path.startswith('/v2/updates')
+        logs = path.startswith('/v2/instances/') and '/logs?' in path
         deadline = time.monotonic() + timeout
         if not self.allow_revoked and Daemon.objects.filter(pk=self.daemon.pk, revoked=True).exists():
             raise ValueError('Daemon revoked')
@@ -112,7 +113,7 @@ class Transport:
         connection = PinnedHTTPS(hostname, port, timeout=timeout, context=context)
         timer = None
         try:
-            if limited:
+            if limited or logs:
                 # Socket read timeouts alone reset on each chunk. Bound even
                 # a peer that trickles headers or a partial response body.
                 connection.connect()
@@ -129,12 +130,14 @@ class Transport:
                 headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + self.token,
                          **({'X-Spot-Details': '1'} if limited and body is None else {})})
             response = connection.getresponse()
-            if limited and response.status == 404:
+            if (limited or logs) and response.status == 404:
                 raise NotImplementedError
             raw = response.read(256 * 1024 + 1)
             if len(raw) > 256 * 1024:
                 raise ValueError("Oversized daemon response")
             if response.status not in (200, 202):
+                if logs:
+                    raise ValueError('Log request rejected')
                 if limited:
                     raise ValueError('Update request rejected')
                 if response.status in (409, 422, 503):
@@ -142,6 +145,8 @@ class Transport:
                     ident = detail.get('instance_id')
                     raise DeliveryError(detail.get('code'), str(uuid.UUID(ident)) if ident else None)
                 raise ValueError('Daemon request rejected')
+            if logs and time.monotonic() > deadline:
+                raise TimeoutError
             if limited:
                 from .update_wire import decode
                 if time.monotonic() > deadline:

@@ -37,6 +37,7 @@ class Instance:
         self.observed_at = None
         self.admission = None
         self.diagnostics = {'output_bytes': 0, 'output_lines': 0, 'denied_connections': 0}
+        self.generation = ''
 
 
 class Supervisor:
@@ -50,6 +51,7 @@ class Supervisor:
         self.desired = {}
         self.files = {}
         self.instances = {}
+        self.logs = None
         self.lock = asyncio.Lock()
         self.task = None
         self.closing = False
@@ -167,6 +169,8 @@ class Supervisor:
                     raise Invalid('Snapshot storage unavailable; daemon stopped', 'storage_unavailable') from None
             # Complete generation is on disk before either memory publication or ACK.
             self.desired, self.files = desired, files
+            if self.logs:
+                self.logs.retain(desired)
             self.sequence, self.controller_id = snapshot["sequence"], snapshot["controller_id"]
             self.snapshot_hash = digest
             LOG.info("snapshot accepted sequence=%s instances=%s", self.sequence, len(desired))
@@ -186,6 +190,8 @@ class Supervisor:
                     await self.stop(ident, item)
                 raise Invalid('Revocation storage unavailable; daemon stopped', 'storage_unavailable') from None
             self.revoked, self.generation = True, generation
+            if self.logs:
+                self.logs.retain({})
             for ident, item in self.instances.items():
                 await self.stop(ident, item)
             return {'revoked': True, 'generation': generation}
@@ -204,16 +210,39 @@ class Supervisor:
                 "observed_at": item.observed_at,
                 'diagnostics': dict(item.diagnostics) if body.get('config', {}).get('debug_output', False) else None}
 
-    async def drain(self, proc, ready, counters):
+    async def drain(self, proc, ready, counters, ident=None, generation=None):
         tail = b""
-        while chunk := await proc.stdout.read(4096):
+        partial = b""
+        while True:
+            # Verbosity 5 can emit packet activity without a newline. Flush
+            # that fragment after a quiet interval rather than waiting for EOF.
+            try:
+                async with asyncio.timeout(1 if partial else None):
+                    chunk = await proc.stdout.read(4096)
+            except TimeoutError:
+                self.logs.emit(ident, generation, partial)
+                partial = b''
+                continue
+            if not chunk:
+                break
             counters['output_bytes'] = min(2**53 - 1, counters['output_bytes'] + len(chunk))
             counters['output_lines'] = min(2**53 - 1, counters['output_lines'] + chunk.count(b'\n'))
             tail = (tail + chunk)[-8192:]
             if b"Initialization Sequence Completed" in tail:
                 ready.set()
-            # Never forward OpenVPN output: peer identities and untrusted text
-            # would otherwise enter service logs. Memory remains bounded.
+            # Keep raw output out of service logs. Bound unterminated lines
+            # without changing any bytes, including CRLF and invalid UTF-8.
+            if self.logs and ident:
+                partial += chunk
+                while partial:
+                    end = partial.find(b'\n', 0, 16384) + 1
+                    if not end and len(partial) < 16384:
+                        break
+                    end = end or 16384
+                    self.logs.emit(ident, generation, partial[:end])
+                    partial = partial[end:]
+        if partial:
+            self.logs.emit(ident, generation, partial)
 
     async def stop(self, ident, item):
         proc = item.process
@@ -234,6 +263,8 @@ class Supervisor:
                     await proc.wait()
             if item.reader:
                 await item.reader
+            if self.logs:
+                self.logs.emit(ident, item.generation, marker=f'Stopped (exit {proc.returncode})')
             item.process = None
         if item.admission:
             item.admission.cancel()
@@ -249,6 +280,8 @@ class Supervisor:
         item.retry_at = time.monotonic() + min(60, 2 ** min(item.failures, 6))
         item.observed = "failed"
         item.error = message
+        if self.logs:
+            self.logs.emit(ident, item.generation, marker=message)
         LOG.warning("instance=%s revision=%s event=%s", ident, item.revision, message)
 
     async def reconcile(self, ident, body):
@@ -297,6 +330,10 @@ class Supervisor:
             return
         if time.monotonic() < item.retry_at:
             return
+        restarting = bool(item.generation)
+        item.generation = uuid4().hex
+        if self.logs:
+            self.logs.emit(ident, item.generation, marker='Restarting' if restarting else 'Starting')
         try:
             await self.network.install(ident, body["config"])
             path = materialize(self.files[ident], self.settings.work / ident)
@@ -304,7 +341,8 @@ class Supervisor:
             item.process = await asyncio.create_subprocess_exec(
                 "/usr/sbin/openvpn", "--config", str(path), cwd=str(path.parent), stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT, start_new_session=True)
-            item.reader = asyncio.create_task(self.drain(item.process, item.ready, item.diagnostics))
+            item.reader = asyncio.create_task(self.drain(item.process, item.ready, item.diagnostics,
+                                                         ident, item.generation))
             if device_limit(body['config']) is not None:
                 from .admission import manage
                 item.admission = asyncio.create_task(manage(self.settings.runtime / (ident + '.sock'),
@@ -340,6 +378,8 @@ class Supervisor:
         self.closing = True
         if self.task:
             await self.task
+        if self.logs:
+            await self.logs.close()
         if self.settings.work.exists():
             shutil.rmtree(self.settings.work)
         self.desired.clear()

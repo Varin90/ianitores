@@ -135,6 +135,9 @@
 {% for name, value in selected.diagnostics.items %}
 <div class="dashboard-row"><code>{{ name }}</code><strong>{{ value }}</strong></div>
 {% empty %}<p class="muted">No diagnostic counters reported.</p>{% endfor %}
+{% if can_manage and selected.desired_state != 'deleted' and not selected.daemon.revoked %}
+{% include 'control/vpn_logs.html' %}
+{% endif %}
 {% elif tab == 'configuration' %}
 <h3>Generated server.conf</h3>
 <p class="muted">Revision {{ selected.revision }} · Relative file paths refer to this instance’s bundle directory.</p>

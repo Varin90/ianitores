@@ -101,7 +101,7 @@ class InstanceForm(forms.Form):
     fragment_mtu = forms.IntegerField(min_value=576, max_value=1500, required=False, label='Fragment MTU', help_text='Requires UDP transport.')
     allow_multiple_devices = forms.BooleanField(required=False, initial=True)
     max_devices = forms.IntegerField(min_value=1, max_value=1024, required=False, help_text='Simultaneous devices per VPN user; empty means no additional limit.')
-    debug_output = forms.BooleanField(required=False, label='Enable Debugging Output', help_text='Collects bounded diagnostic counts; raw output containing peer information is never logged.')
+    debug_output = forms.BooleanField(required=False, label='Enable Debugging Output', help_text='Raises OpenVPN verbosity from 3 to 5 and enables diagnostic counters. Administrators and operators can view unredacted logs at either level for up to seven days. High volume can shorten retention.')
     block_outside_dns = forms.BooleanField(required=False, label='Block Outside DNS', help_text='Windows OpenVPN clients only; configured DNS must be reachable through the VPN.')
     inter_client_routing = forms.BooleanField(required=False)
     multihome = forms.BooleanField(required=False, help_text='UDP only.')

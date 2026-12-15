@@ -1,0 +1,32 @@
+{% load static %}
+<link rel="stylesheet" href="{% static 'vpn-logs.css' %}?v=1">
+<section class="vpn-log" aria-labelledby="vpn-log-title" data-logs="{% url 'instance-logs' selected.id %}">
+{% csrf_token %}
+<div class="vpn-log-tools">
+<h3 id="vpn-log-title">OpenVPN log</h3>
+<span role="status" data-state>Connecting…</span>
+<button type="button" data-pause>Pause</button>
+<button type="button" data-expand aria-expanded="false" aria-controls="vpn-output">Expand</button>
+</div>
+<p class="small muted">Unredacted output may contain sensitive peer information. Retained for up to seven days, subject to storage limits. Times are local. Severity is estimated.</p>
+<p class="small" data-range></p>
+<p class="status-error" data-loss hidden></p>
+<div class="vpn-log-tools">
+<label>Search messages<input type="search" autocomplete="off" maxlength="256" data-search></label>
+<label>Severity<select data-level>
+<option value="">All levels</option>
+<option>Info</option><option>Warning</option><option>Error</option><option>Lifecycle</option>
+</select></label>
+<button type="button" data-older>Older</button>
+<button type="button" data-newer>Newer</button>
+<button type="button" data-latest>Latest ↓</button>
+</div>
+<p class="small muted">Filters apply to displayed messages. Older and Newer search retained history for the next matching page.</p>
+<div id="vpn-output" role="region" aria-label="OpenVPN output" tabindex="0"></div>
+<div class="vpn-log-tools">
+<span class="small muted" data-count></span>
+<button type="button" data-export>Download original log</button>
+<span class="small" role="status" data-progress></span>
+</div>
+</section>
+<script src="{% static 'vpn-logs.js' %}?v=2" defer></script>

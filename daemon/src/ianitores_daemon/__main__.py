@@ -64,6 +64,10 @@ async def serve(*, preserve_channel=False):
         credentials = Credentials(owner, supervisor, Path('/var/lib/ianitores-daemon/identity.json'))
         context = credentials.tls()
         await supervisor.restore()
+        from .vpn_logs import Journal
+        supervisor.logs = Journal(supervisor.store.path.parent, owner, supervisor.store.binding)
+        supervisor.logs.retain({} if supervisor.revoked else supervisor.desired)
+        supervisor.logs.thread.start()
         if isolated:
             from .launcher import monitor
             engine = updates.UpdateEngine(supervisor.store.path.parent, owner, supervisor.generation)

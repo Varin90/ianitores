@@ -5,6 +5,7 @@ import json
 import ssl
 import time
 import hmac
+import queue
 
 from aiohttp import web
 
@@ -121,6 +122,31 @@ def application(supervisor):
     app.on_shutdown.append(shutdown)
     app.on_cleanup.append(shutdown)
     app.router.add_get("/v2/status", status)
+    async def logs(request):
+        from .vpn_logs import CURSOR
+        journal = supervisor.logs
+        ident = request.match_info['ident']
+        if not journal:
+            raise web.HTTPNotFound()
+        def authorized():
+            return (not supervisor.revoked and ident in journal.allowed
+                    and request.query.get('controller') == supervisor.controller_id
+                    and (request.query.get('daemon'), request.query.get('enrollment')) == journal.owner)
+        if not authorized():
+            raise web.HTTPForbidden()
+        direction = request.query.get('direction', 'tail')
+        cursor = request.query.get('cursor', '')
+        if direction not in ('tail', 'before', 'after') or (
+                not CURSOR.fullmatch(cursor) if direction != 'tail' else bool(cursor)):
+            raise web.HTTPBadRequest()
+        try:
+            page = await journal.read(ident, direction, cursor)
+        except (queue.Full, TimeoutError):
+            raise web.HTTPServiceUnavailable() from None
+        if not authorized() or page is None:
+            raise web.HTTPForbidden()
+        return web.json_response(dict(instance=ident, **page), headers={'Cache-Control': 'no-store'})
+    app.router.add_get('/v2/instances/{ident}/logs', logs, allow_head=False)
     app.router.add_put("/v2/snapshot", put)
     app.router.add_put('/v2/revoke', revoke)
     async def credentials(request):

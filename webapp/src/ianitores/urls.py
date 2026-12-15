@@ -1,5 +1,5 @@
 from django.urls import path
-from control import views, update_views
+from control import views, update_views, vpn_logs
 from control.enrollment import enroll
 from control import credential_views
 from control import device_renewal
@@ -26,6 +26,7 @@ urlpatterns = [
     path("", views.instances, name="instances"), path("overview/", views.overview, name="overview"),
     path("instances/new/", views.instance_edit, name="instance-new"),
     path("instances/<uuid:instance_id>/", views.instances, name="instance"),
+    path("instances/<uuid:instance_id>/logs/", vpn_logs.logs, name="instance-logs"),
     path("instances/<uuid:instance_id>/edit/", views.instance_edit, name="instance-edit"),
     path("instances/<uuid:instance_id>/action/<str:action>/", views.instance_action, name="instance-action"),
     path("instances/<uuid:instance_id>/bundle/", views.download_bundle, name="bundle-download"),
